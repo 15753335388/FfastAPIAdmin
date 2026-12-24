@@ -1,0 +1,6 @@
+Alembic 迁移目录。连接串由 env.py 从应用配置读取。
+
+常用命令（在项目根目录、conda py3.11 环境中执行）：
+  alembic upgrade head
+  alembic revision --autogenerate -m "describe_change"
+  alembic downgrade -1
