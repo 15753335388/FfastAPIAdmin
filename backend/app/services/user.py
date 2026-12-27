@@ -8,12 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError, ErrorCode
 from app.core.security import hash_password
+from app.models.department import Department
 from app.models.role import Role
 from app.models.user import User
+from app.repositories.department import DepartmentRepository
 from app.repositories.role import RoleRepository
 from app.repositories.user import UserRepository
 from app.schemas.user import UserCreate, UserResetPassword, UserUpdate
 from app.services.common import commit_or_conflict, ensure_permissions_cover
+from app.services.data_scope import allowed_dept_ids, build_user_scope_filter, can_access_user
+from app.utils.time import utcnow
 
 
 class UserService:
@@ -23,18 +27,25 @@ class UserService:
         self.session = session
         self.users = UserRepository(session)
         self.roles = RoleRepository(session)
+        self.departments = DepartmentRepository(session)
 
     async def list_users(
         self,
         *,
+        actor: User,
         page: int,
         page_size: int,
         keyword: str | None = None,
         is_active: bool | None = None,
     ) -> tuple[list[User], int]:
-        """返回分页用户列表与总数；权限检查由路由依赖完成。"""
+        """返回当前数据权限范围内的分页用户列表与总数；功能权限由路由依赖完成。"""
+        scope_filter = await build_user_scope_filter(actor, self.departments)
         return await self.users.list(
-            page=page, page_size=page_size, keyword=keyword, is_active=is_active
+            page=page,
+            page_size=page_size,
+            keyword=keyword,
+            is_active=is_active,
+            scope_filter=scope_filter,
         )
 
     async def get_user(self, user_id: int) -> User:
@@ -43,6 +54,39 @@ class UserService:
         if user is None:
             raise AppError(ErrorCode.NOT_FOUND, "用户不存在", status_code=404)
         return user
+
+    async def get_user_for_actor(self, user_id: int, actor: User) -> User:
+        """读取用户并校验目标位于操作者数据权限范围内。"""
+        target = await self.get_user(user_id)
+        await self._ensure_user_in_scope(actor, target)
+        return target
+
+    async def _ensure_user_in_scope(self, actor: User, target: User) -> None:
+        """目标用户不在操作者数据范围内时返回 403。"""
+        scope_filter = await build_user_scope_filter(actor, self.departments)
+        if not can_access_user(scope_filter, target):
+            raise AppError(ErrorCode.FORBIDDEN, "无权操作该用户", status_code=403)
+
+    async def _resolve_department(self, dept_id: int | None) -> Department | None:
+        if dept_id is None:
+            return None
+        department = await self.departments.get_by_id(dept_id)
+        if department is None:
+            raise AppError(ErrorCode.BAD_REQUEST, "部门不存在", status_code=400)
+        return department
+
+    async def _ensure_dept_in_scope(self, actor: User, dept_id: int | None) -> None:
+        """非全部数据权限的账号只能把用户分配到自身范围覆盖的部门。"""
+        scope_filter = await build_user_scope_filter(actor, self.departments)
+        allowed = allowed_dept_ids(scope_filter)
+        if allowed is None:
+            return
+        if dept_id is None or dept_id not in allowed:
+            raise AppError(
+                ErrorCode.FORBIDDEN,
+                "当前数据权限不允许操作该部门",
+                status_code=403,
+            )
 
     async def _resolve_roles(self, role_ids: list[int], actor: User) -> list[Role]:
         """校验角色存在，并确保操作者拥有这些角色包含的全部权限。
@@ -95,13 +139,19 @@ class UserService:
             raise AppError(ErrorCode.CONFLICT, "邮箱已被使用", status_code=409)
 
         roles = await self._resolve_roles(payload.role_ids, actor)
+        department = await self._resolve_department(payload.dept_id)
+        await self._ensure_dept_in_scope(actor, payload.dept_id)
         user = User(
             username=payload.username,
             hashed_password=hash_password(payload.password),
             nickname=payload.nickname,
             email=str(payload.email) if payload.email else None,
+            dept_id=department.id if department else None,
             is_active=payload.is_active,
             is_superuser=payload.is_superuser,
+            # 管理员创建的初始密码首次登录必须修改
+            must_change_password=True,
+            password_changed_at=utcnow(),
         )
         user.roles = roles
         await self.users.add(user)
@@ -115,10 +165,16 @@ class UserService:
         而其他可空 schema 字段已在 Pydantic 层拒绝显式 null。
         """
         target = await self.get_user(user_id)
+        await self._ensure_user_in_scope(actor, target)
         await self._ensure_can_manage_superuser(actor, target)
 
         data = payload.model_dump(exclude_unset=True)
         role_ids = data.pop("role_ids", None)
+
+        if "dept_id" in data:
+            department = await self._resolve_department(data["dept_id"])
+            await self._ensure_dept_in_scope(actor, data["dept_id"])
+            data["dept_id"] = department.id if department else None
 
         # 防止管理员把自己锁在系统外，或普通管理员通过改自己的角色提权
         if actor.id == target.id and data.get("is_active") is False:
@@ -167,17 +223,32 @@ class UserService:
         return await self.get_user(target.id)
 
     async def reset_password(self, user_id: int, payload: UserResetPassword, actor: User) -> None:
-        """管理员重置密码；不主动使已签发的无状态 JWT 失效（见 README 安全说明）。"""
+        """管理员重置密码：要求下次登录改密，并使该用户已签发令牌立即失效。"""
         target = await self.get_user(user_id)
+        await self._ensure_user_in_scope(actor, target)
         await self._ensure_can_manage_superuser(actor, target)
         target.hashed_password = hash_password(payload.new_password)
+        target.password_changed_at = utcnow()
+        target.must_change_password = True
+        target.token_version += 1
+        target.failed_login_attempts = 0
+        target.locked_until = None
         await commit_or_conflict(self.session, "密码重置失败，请稍后重试")
+
+    async def force_logout(self, user_id: int, actor: User) -> None:
+        """强制下线：递增令牌版本，使目标用户所有已签发令牌立即失效。"""
+        target = await self.get_user(user_id)
+        await self._ensure_user_in_scope(actor, target)
+        await self._ensure_can_manage_superuser(actor, target)
+        target.token_version += 1
+        await commit_or_conflict(self.session, "强制下线失败，请稍后重试")
 
     async def delete_user(self, user_id: int, actor: User) -> None:
         """删除用户；禁止删除自己、超级管理员（由普通管理员操作）及最后一个可用超管。"""
         target = await self.get_user(user_id)
         if target.id == actor.id:
             raise AppError(ErrorCode.BAD_REQUEST, "不能删除当前登录账号", status_code=400)
+        await self._ensure_user_in_scope(actor, target)
         await self._ensure_can_manage_superuser(actor, target)
         await self._ensure_superuser_remains(target, new_is_active=False, new_is_superuser=False)
         await self.users.delete(target)

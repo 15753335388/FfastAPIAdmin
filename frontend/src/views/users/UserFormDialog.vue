@@ -5,8 +5,10 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { getErrorMessage } from '@/api/client'
 import { createUser, updateUser } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
+import type { DepartmentOption } from '@/types/department'
 import type { RoleBrief } from '@/types/role'
 import type { User, UserCreatePayload, UserUpdatePayload } from '@/types/user'
+import { buildDepartmentTree, type DepartmentTreeNode } from '@/utils/department'
 
 const props = defineProps<{
   modelValue: boolean
@@ -14,6 +16,7 @@ const props = defineProps<{
   user: User | null
   roles: RoleBrief[]
   rolesAvailable: boolean
+  departments: DepartmentOption[]
 }>()
 
 const emit = defineEmits<{
@@ -31,6 +34,7 @@ interface UserForm {
   nickname: string
   email: string
   role_ids: number[]
+  dept_id: number | null
   is_active: boolean
   is_superuser: boolean
 }
@@ -41,6 +45,7 @@ const form = reactive<UserForm>({
   nickname: '',
   email: '',
   role_ids: [],
+  dept_id: null,
   is_active: true,
   is_superuser: false,
 })
@@ -57,6 +62,23 @@ const canEditRoleBinding = computed(
   () => props.rolesAvailable && !(editingSelf.value && !auth.isSuperuser),
 )
 const canSetSuperuser = computed(() => auth.isSuperuser)
+function containsDepartment(nodes: DepartmentTreeNode[], id: number): boolean {
+  return nodes.some((node) => node.id === id || containsDepartment(node.children, id))
+}
+
+const departmentTree = computed<DepartmentTreeNode[]>(() => {
+  const tree = buildDepartmentTree(props.departments)
+  const current = props.user?.department
+  if (form.dept_id && current && !containsDepartment(tree, current.id)) {
+    tree.push({ id: current.id, name: current.name, parent_id: null, children: [] })
+  }
+  return tree
+})
+
+function filterDepartment(value: string, data: DepartmentTreeNode): boolean {
+  if (!value) return true
+  return data.name.toLowerCase().includes(value.trim().toLowerCase())
+}
 
 const rules = computed<FormRules>(() => ({
   username: [
@@ -84,6 +106,7 @@ function fillForm(): void {
     form.nickname = props.user.nickname ?? ''
     form.email = props.user.email ?? ''
     form.role_ids = props.user.roles.map((role) => role.id)
+    form.dept_id = props.user.dept_id
     form.is_active = props.user.is_active
     form.is_superuser = props.user.is_superuser
   } else {
@@ -92,6 +115,7 @@ function fillForm(): void {
     form.nickname = ''
     form.email = ''
     form.role_ids = []
+    form.dept_id = null
     form.is_active = true
     form.is_superuser = false
   }
@@ -121,6 +145,7 @@ async function handleSubmit(): Promise<void> {
       username: form.username.trim(),
       nickname: form.nickname.trim() || null,
       email: form.email.trim() || null,
+      dept_id: form.dept_id,
       is_active: form.is_active,
       ...buildRolePayload(),
       ...(canSetSuperuser.value ? { is_superuser: form.is_superuser } : {}),
@@ -182,6 +207,23 @@ async function handleSubmit(): Promise<void> {
         <el-input v-model="form.nickname" placeholder="可选" maxlength="50" />
       </el-form-item>
 
+      <el-form-item label="部门" prop="dept_id">
+        <el-tree-select
+          v-model="form.dept_id"
+          :data="departmentTree"
+          :props="{ label: 'name', children: 'children' }"
+          node-key="id"
+          check-strictly
+          default-expand-all
+          :render-after-expand="false"
+          filterable
+          :filter-node-method="filterDepartment"
+          clearable
+          placeholder="不选则无部门"
+          style="width: 100%"
+          teleported
+        />
+      </el-form-item>
       <el-form-item label="邮箱" prop="email">
         <el-input v-model="form.email" placeholder="可选，用于联系或识别" autocomplete="off" />
       </el-form-item>

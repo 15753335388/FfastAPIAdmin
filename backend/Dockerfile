@@ -18,6 +18,7 @@ COPY alembic.ini ./
 COPY scripts ./scripts
 
 RUN pip install . \
+    && mkdir -p /srv/app/uploads \
     && chown -R app:app /srv/app
 
 USER app

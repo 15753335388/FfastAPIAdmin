@@ -1,7 +1,7 @@
 """安全基础能力：密码哈希、JWT 签发与解析。
 
-令牌采用无状态 JWT，载荷只放用户 ID、令牌类型和标准时间/标识字段；
-用户是否启用、拥有哪些权限始终在请求时从数据库读取。
+令牌采用无状态 JWT，载荷放用户 ID、令牌类型、令牌版本与标准时间/标识字段；
+用户是否启用、令牌版本是否匹配、是否在黑名单以及拥有哪些权限，始终在请求时从数据库读取。
 """
 
 from dataclasses import dataclass
@@ -30,6 +30,26 @@ class TokenPayload:
     user_id: int
     token_type: TokenType
     jti: str
+    ver: int = 0
+
+
+def validate_password_strength(password: str) -> str:
+    """校验密码复杂度：8-128 位、无空白，大写/小写/数字/特殊字符至少包含三类。"""
+    if len(password) < 8 or len(password) > 128:
+        raise ValueError("密码长度需为 8-128 位")
+    if any(char.isspace() for char in password):
+        raise ValueError("密码不能包含空白字符")
+    categories = sum(
+        (
+            any(char.islower() for char in password),
+            any(char.isupper() for char in password),
+            any(char.isdigit() for char in password),
+            any(not char.isalnum() for char in password),
+        )
+    )
+    if categories < 3:
+        raise ValueError("密码需包含大写字母、小写字母、数字、特殊字符中的至少三种")
+    return password
 
 
 def hash_password(password: str) -> str:
@@ -50,7 +70,7 @@ def verify_dummy_password(password: str) -> None:
     verify_password(password, _DUMMY_HASH)
 
 
-def create_token(user_id: int, token_type: TokenType) -> str:
+def create_token(user_id: int, token_type: TokenType, token_version: int = 0) -> str:
     """按令牌类型选择有效期并签发 JWT，`sub` 统一使用字符串避免跨语言精度问题。"""
     settings = get_settings()
     now = datetime.now(UTC)
@@ -62,6 +82,7 @@ def create_token(user_id: int, token_type: TokenType) -> str:
         "sub": str(user_id),
         "type": token_type,
         "jti": uuid4().hex,
+        "ver": token_version,
         "iat": now,
         "exp": now + expires_delta,
     }
@@ -110,4 +131,19 @@ def decode_token(token: str, expected_type: TokenType) -> TokenPayload:
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    return TokenPayload(user_id=user_id, token_type=expected_type, jti=str(payload["jti"]))
+    try:
+        version = int(payload.get("ver", 0))
+    except (TypeError, ValueError) as exc:
+        raise AppError(
+            ErrorCode.TOKEN_INVALID,
+            "登录凭证无效或已过期",
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    return TokenPayload(
+        user_id=user_id,
+        token_type=expected_type,
+        jti=str(payload["jti"]),
+        ver=version,
+    )

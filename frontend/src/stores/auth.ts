@@ -3,8 +3,9 @@ import { defineStore } from 'pinia'
 
 import * as authApi from '@/api/auth'
 import type { LoginPayload } from '@/types/auth'
+import { useMenuStore } from '@/stores/menu'
 import type { User } from '@/types/user'
-import { clearTokens, getAccessToken, setTokens } from '@/utils/auth-storage'
+import { clearTokens, getAccessToken, getRefreshToken, setTokens } from '@/utils/auth-storage'
 import { hasPermission as checkPermission } from '@/utils/permission'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -33,6 +34,19 @@ export const useAuthStore = defineStore('auth', () => {
   function clearSession(): void {
     clearTokens()
     user.value = null
+    useMenuStore().reset()
+  }
+
+  async function logout(): Promise<void> {
+    try {
+      if (getAccessToken()) {
+        await authApi.logout(getRefreshToken())
+      }
+    } catch {
+      // 服务端注销失败（如令牌已过期）也应清理本地会话
+    } finally {
+      clearSession()
+    }
   }
 
   function hasPermission(required?: string | string[] | null): boolean {
@@ -46,6 +60,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     fetchMe,
     clearSession,
+    logout,
     hasPermission,
   }
 })

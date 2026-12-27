@@ -57,6 +57,11 @@ services:
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      STORAGE_BACKEND: local
+      UPLOAD_DIR: /srv/app/uploads
+      UPLOAD_MAX_SIZE_MB: ${UPLOAD_MAX_SIZE_MB:-10}
+      UPLOAD_ALLOWED_EXTENSIONS: '${UPLOAD_ALLOWED_EXTENSIONS:-["jpg","jpeg","png","gif","webp","pdf","txt","csv","doc","docx","xls","xlsx","ppt","pptx","zip"]}'
+      UPLOAD_INLINE_EXTENSIONS: '${UPLOAD_INLINE_EXTENSIONS:-["jpg","jpeg","png","gif","webp","pdf"]}'
       SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME:-admin}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
     command:
@@ -73,6 +78,8 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads_data:/srv/app/uploads
     healthcheck:
       test:
         - CMD
@@ -89,6 +96,7 @@ services:
 
 volumes:
   mysql_data:
+  uploads_data:
 
 networks:
   internal:

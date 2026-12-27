@@ -28,6 +28,10 @@ export function resetUserPassword(id: number, payload: ResetPasswordPayload): Pr
   return request<null>({ url: `/users/${id}/reset-password`, method: 'post', data: payload })
 }
 
+export function forceLogoutUser(id: number): Promise<null> {
+  return request<null>({ url: `/users/${id}/force-logout`, method: 'post' })
+}
+
 export function deleteUser(id: number): Promise<null> {
   return request<null>({ url: `/users/${id}`, method: 'delete' })
 }

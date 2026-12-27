@@ -10,6 +10,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { Permission } from '@/types/permission'
 import type { Role, RoleQuery } from '@/types/role'
+import { dataScopeLabel } from '@/utils/data-scope'
 import { formatDateTime } from '@/utils/datetime'
 import RoleFormDialog from '@/views/roles/RoleFormDialog.vue'
 
@@ -217,6 +218,12 @@ onMounted(() => {
               </el-tag>
             </div>
             <span v-else class="muted-text">未分配权限</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="数据权限" width="150">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ dataScopeLabel(row.data_scope) }}</el-tag>
           </template>
         </el-table-column>
 

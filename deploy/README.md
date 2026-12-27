@@ -136,7 +136,7 @@ docker compose --env-file .env.production exec -T mysql \
   sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' < backup_xxx.sql
 ```
 
-备份文件包含业务数据，请限制访问权限并妥善保存。
+备份文件包含业务数据，请限制访问权限并妥善保存。文件上传内容保存在 `uploads_data` 卷中（容器内 `/srv/app/uploads`），需与 MySQL 一起纳入备份；Nginx `client_max_body_size` 需不小于 `UPLOAD_MAX_SIZE_MB + 2m`，且不要配置 `/uploads/` 静态目录以免绕过鉴权。
 
 ## 安全与回滚
 

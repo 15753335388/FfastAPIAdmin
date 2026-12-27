@@ -25,6 +25,7 @@ router = APIRouter(prefix="/users", tags=["用户管理"])
 @router.get("", response_model=ApiResponse[PageResult[UserOut]], summary="用户列表")
 async def list_users(
     request: Request,
+    actor: CurrentUser,
     service: UserServiceDep,
     pagination: PageDep,
     _: None = Depends(require_permissions(Perm.USER_LIST)),
@@ -32,6 +33,7 @@ async def list_users(
     is_active: Annotated[bool | None, Query()] = None,
 ) -> ApiResponse[PageResult[UserOut]]:
     items, total = await service.list_users(
+        actor=actor,
         page=pagination.page,
         page_size=pagination.page_size,
         keyword=keyword,
@@ -50,10 +52,11 @@ async def list_users(
 async def get_user(
     request: Request,
     user_id: Annotated[int, Path(ge=1)],
+    actor: CurrentUser,
     service: UserServiceDep,
     _: None = Depends(require_permissions(Perm.USER_READ)),
 ) -> ApiResponse[UserOut]:
-    user = await service.get_user(user_id)
+    user = await service.get_user_for_actor(user_id, actor)
     return success(UserOut.model_validate(user), request)
 
 
@@ -102,6 +105,22 @@ async def reset_password(
 ) -> ApiResponse[None]:
     await service.reset_password(user_id, payload, actor)
     return success(None, request, message="密码已重置")
+
+
+@router.post(
+    "/{user_id}/force-logout",
+    response_model=ApiResponse[None],
+    summary="强制用户下线",
+)
+async def force_logout(
+    request: Request,
+    user_id: Annotated[int, Path(ge=1)],
+    actor: CurrentUser,
+    service: UserServiceDep,
+    _: None = Depends(require_permissions(Perm.USER_FORCE_LOGOUT)),
+) -> ApiResponse[None]:
+    await service.force_logout(user_id, actor)
+    return success(None, request, message="用户已强制下线")
 
 
 @router.delete("/{user_id}", response_model=ApiResponse[None], summary="删除用户")

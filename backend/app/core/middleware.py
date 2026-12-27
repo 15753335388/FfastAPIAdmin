@@ -12,10 +12,29 @@ from uuid import uuid4
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.core.logging import REQUEST_ID_HEADER, request_id_var
+from app.core.logging import (
+    REQUEST_ID_HEADER,
+    client_ip_var,
+    request_id_var,
+    user_agent_var,
+)
 
 logger = logging.getLogger("app.access")
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _client_ip(scope: Scope, headers: Headers) -> str:
+    """优先取反向代理写入的 X-Forwarded-For 首项，否则使用 TCP 对端地址。"""
+    forwarded = headers.get("x-forwarded-for")
+    if forwarded:
+        return _CONTROL_CHARS_RE.sub("", forwarded.split(",")[0]).strip()[:45]
+    client = scope.get("client")
+    return client[0][:45] if client else ""
+
+
+def _user_agent(headers: Headers) -> str:
+    return _CONTROL_CHARS_RE.sub("", headers.get("user-agent", "")).strip()[:255]
 
 
 class RequestContextMiddleware:
@@ -38,7 +57,12 @@ class RequestContextMiddleware:
             incoming_id if incoming_id and _REQUEST_ID_RE.fullmatch(incoming_id) else uuid4().hex
         )
         scope.setdefault("state", {})["request_id"] = request_id
+        headers = Headers(scope=scope)
+        client_ip = _client_ip(scope, headers)
+        user_agent = _user_agent(headers)
         token = request_id_var.set(request_id)
+        ip_token = client_ip_var.set(client_ip)
+        ua_token = user_agent_var.set(user_agent)
 
         method = scope.get("method", "-")
         path = scope.get("path", "-")
@@ -80,4 +104,6 @@ class RequestContextMiddleware:
                 )
             raise
         finally:
+            user_agent_var.reset(ua_token)
+            client_ip_var.reset(ip_token)
             request_id_var.reset(token)

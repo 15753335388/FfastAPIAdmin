@@ -55,6 +55,11 @@ async function handleCommand(command: string): Promise<void> {
     return
   }
 
+  if (command === 'change-password') {
+    await router.push({ name: 'change-password' })
+    return
+  }
+
   if (command === 'logout') {
     try {
       await ElMessageBox.confirm('确定退出当前账号吗？', '退出登录', {
@@ -65,7 +70,7 @@ async function handleCommand(command: string): Promise<void> {
     } catch {
       return
     }
-    auth.clearSession()
+    await auth.logout()
     ElMessage.success('已退出登录')
     await router.replace({ name: 'login' })
   }
@@ -114,6 +119,7 @@ async function handleCommand(command: string): Promise<void> {
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="profile">个人中心</el-dropdown-item>
+                <el-dropdown-item command="change-password">修改密码</el-dropdown-item>
                 <el-dropdown-item divided command="logout">
                   <el-icon><SwitchButton /></el-icon>
                   退出登录

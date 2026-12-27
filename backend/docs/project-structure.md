@@ -61,33 +61,68 @@ backend/
 │   │   ├── security.py               # Argon2 密码哈希、JWT 签发/解析与类型校验
 │   │   ├── exceptions.py             # ErrorCode、AppError、五类全局异常处理器
 │   │   ├── logging.py                # 日志格式与 RequestIdFilter（用 ContextVar 传递 request_id）
-│   │   ├── middleware.py             # 纯 ASGI 请求上下文中间件：透传/生成 request_id、记录访问日志
+│   │   ├── middleware.py             # 纯 ASGI 请求上下文中间件：request_id、客户端 IP/UA ContextVar、访问日志
+│   │   ├── audit.py                  # 操作日志中间件：采集写请求、脱敏摘要并写 sys_operation_log
 │   │   └── permissions.py            # Perm 权限码常量、权限种子定义、内置角色编码
 │   ├── db/                           # 数据库基础设施
 │   │   ├── base.py                   # DeclarativeBase、约束命名规范、MySQL 表参数、时间戳 Mixin
 │   │   ├── session.py                # 全局异步 engine 与 SessionLocal；测试环境使用 NullPool
 │   │   └── database_admin.py         # 幂等建库（utf8mb4），被建库脚本和测试复用
 │   ├── models/                       # SQLAlchemy ORM 模型
-│   │   ├── user.py                   # sys_user、sys_user_role、User.permission_codes 聚合属性
+│   │   ├── user.py                   # sys_user（含 token_version/锁定/改密标记）、sys_user_role、permission_codes
+│   │   ├── auth.py                   # sys_token_blacklist、sys_captcha
 │   │   ├── role.py                   # sys_role、sys_role_permission 及关系
-│   │   └── permission.py             # sys_permission 权限项
+│   │   ├── permission.py             # sys_permission 权限项
+│   │   ├── file.py                   # sys_file 文件元数据（storage_key 定位物理内容）
+│   │   ├── log.py                    # sys_operation_log、sys_login_log 审计日志（用户快照无外键）
+│   │   ├── menu.py                   # sys_menu 目录/菜单/按钮树
+│   │   ├── department.py             # sys_department 部门树（parent_id 自关联）
+│   │   ├── config.py                 # sys_config 系统配置
+│   │   └── dict.py                   # sys_dict_type、sys_dict_item 数据字典
 │   ├── schemas/                      # Pydantic 请求/响应模型（不含业务规则）
 │   │   ├── common.py                 # 泛型 ApiResponse[T]、PageResult[T]
 │   │   ├── auth.py                   # 登录、刷新、令牌响应
 │   │   ├── user.py                   # 用户创建/局部更新/重置密码/输出
 │   │   ├── role.py                   # 角色创建/局部更新/输出/精简信息
 │   │   ├── permission.py             # 权限项输出
+│   │   ├── file.py                   # 文件输出与上传限制选项
+│   │   ├── log.py                    # 操作日志/登录日志输出
+│   │   ├── menu.py                   # 菜单树/选项输入输出
+│   │   ├── department.py             # 部门树/选项输入输出
+│   │   ├── config.py                 # 系统配置输入/输出
+│   │   ├── dict.py                   # 字典类型/字典项输入/输出
 │   │   └── health.py                 # 健康检查输出
 │   ├── repositories/                 # 数据访问（只组织查询，不提交事务）
 │   │   ├── base.py                   # 泛型基类：add/delete
 │   │   ├── user.py                   # 用户查询、分页过滤、唯一性/超管计数、Core DELETE
+│   │   ├── auth.py                   # 令牌黑名单与验证码读写
 │   │   ├── role.py                   # 角色查询、批量加载权限、占用统计、Core DELETE
-│   │   └── permission.py             # 权限项只读查询
+│   │   ├── permission.py             # 权限项只读查询
+│   │   ├── file.py                   # 文件分页筛选、按 ID 查询与删除
+│   │   ├── log.py                    # 操作日志/登录日志分页筛选
+│   │   ├── menu.py                   # 菜单树查询、路径唯一性、后代集合、Core DELETE
+│   │   ├── data_scope.py             # 行级数据权限条件构造（DataScopeFilter）
+│   │   ├── department.py             # 部门树查询、后代集合、占用统计、Core DELETE
+│   │   ├── config.py                 # 配置分页筛选、按 key 查询、公开配置
+│   │   └── dict.py                   # 字典类型/字典项查询与 Core DELETE
 │   ├── services/                     # 业务规则与事务边界
 │   │   ├── common.py                 # commit_or_conflict 事务提交兜底、非超管权限范围校验
-│   │   ├── auth.py                   # 登录、刷新、根据 token 恢复当前用户
+│   │   ├── auth.py                   # 登录/锁定/验证码/刷新轮换/登出/改密/令牌校验
+│   │   ├── captcha.py                # SVG 验证码生成与一次性校验
 │   │   ├── user.py                   # 用户 CRUD、角色分配、停用/重置密码、超管保护
-│   │   └── role.py                   # 角色 CRUD、授权范围校验、内置角色与占用保护
+│   │   ├── role.py                   # 角色 CRUD、授权范围校验、内置角色与占用保护
+│   │   ├── file.py                   # 上传校验与流式落盘、下载前置校验、删除一致性
+│   │   ├── log.py                    # record_login_log 独立事务写入、日志分页查询
+│   │   ├── menu.py                   # 菜单树构建、按权限过滤、类型/父级/成环校验与删除保护
+│   │   ├── data_scope.py             # 有效范围解析、部门后代集合、可访问性判断
+│   │   ├── department.py             # 部门树构建、成环校验、删除保护
+│   │   ├── config.py                 # 配置 CRUD、按类型校验值、内置保护、公开配置
+│   │   └── dict.py                   # 字典类型/字典项 CRUD、按编码读取启用项
+│   ├── storage/                      # 文件内容存储层（与业务无关）
+│   │   ├── base.py                   # StorageBackend 协议与 StorageError
+│   │   ├── local.py                  # LocalStorage：原子写入、流式读取、路径穿越防护
+│   │   ├── naming.py                 # 文件名清理、存储 key、扩展名→MIME、预览判断
+│   │   └── factory.py                # 按 STORAGE_BACKEND 创建存储实现
 │   ├── api/                          # HTTP 接口层
 │   │   ├── deps.py                   # get_db、get_current_user、require_permissions、分页、service 依赖
 │   │   ├── responses.py              # success(data, request) 统一成功响应
@@ -98,9 +133,16 @@ backend/
 │   │       ├── auth.py               # /auth/login、/refresh、/me
 │   │       ├── users.py              # 用户 CRUD、重置密码
 │   │       ├── roles.py              # 角色 CRUD
-│   │       └── permissions.py        # 权限项列表
+│   │       ├── permissions.py        # 权限项列表
+│   │       ├── files.py              # 文件上传、列表、详情、下载/预览、删除
+│   │       ├── logs.py               # 操作日志/登录日志分页查询
+│   │       ├── departments.py        # 部门树/选项与部门 CRUD
+│   │       ├── menus.py              # 菜单树/当前用户菜单与菜单 CRUD
+│   │       ├── configs.py            # 系统配置 CRUD 与公开配置
+│   │       └── dicts.py              # 数据字典类型/字典项 CRUD 与按编码读取
 │   └── utils/
-│       └── time.py                   # utcnow()：生成与 MySQL DATETIME 对齐的 UTC 朴素时间
+│       ├── time.py                   # utcnow()/to_naive_utc()：UTC 朴素时间工具
+│       └── masking.py                # 审计摘要脱敏：递归替换敏感字段、query 脱敏、截断
 ├── alembic/                          # 数据库迁移
 │   ├── env.py                        # 复用应用配置获取连接串，导入全部模型供 autogenerate
 │   ├── script.py.mako                # 迁移文件模板

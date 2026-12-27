@@ -10,8 +10,12 @@ from sqlalchemy.orm import selectinload
 from app.models.role import Role
 from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.repositories.data_scope import DataScopeFilter, user_scope_conditions
 
-_USER_LOAD_OPTIONS = (selectinload(User.roles).selectinload(Role.permissions),)
+_USER_LOAD_OPTIONS = (
+    selectinload(User.roles).selectinload(Role.permissions),
+    selectinload(User.department),
+)
 
 
 class UserRepository(BaseRepository[User]):
@@ -40,9 +44,10 @@ class UserRepository(BaseRepository[User]):
         page_size: int,
         keyword: str | None = None,
         is_active: bool | None = None,
+        scope_filter: DataScopeFilter | None = None,
     ) -> tuple[list[User], int]:
         """分页查询用户；keyword 同时匹配用户名和昵称，返回 (当前页数据, 总数)。"""
-        conditions = []
+        conditions = user_scope_conditions(scope_filter)
         if keyword:
             # autoescape 让用户输入的 % 和 _ 按字面量匹配，而不是作为 LIKE 通配符
             conditions.append(

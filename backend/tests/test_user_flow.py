@@ -9,7 +9,7 @@ async def test_user_role_and_permission_management_flow(client):
     headers = auth_headers(admin_tokens["access_token"])
 
     permissions = (await client.get("/api/v1/permissions", headers=headers)).json()["data"]
-    assert len(permissions) == 12
+    assert len(permissions) == 38
     user_list_permission_id = next(
         item["id"] for item in permissions if item["code"] == "user:list"
     )
@@ -46,7 +46,19 @@ async def test_user_role_and_permission_management_flow(client):
     assert "hashed_password" not in alice
 
     alice_tokens = await login(client, "alice")
+    assert alice_tokens["must_change_password"] is True
     alice_headers = auth_headers(alice_tokens["access_token"])
+    # 首次登录必须先修改初始密码，改密后返回新令牌
+    blocked = await client.get("/api/v1/users", headers=alice_headers)
+    assert blocked.status_code == 403
+    assert blocked.json()["code"] == 40302
+    changed = await client.post(
+        "/api/v1/auth/change-password",
+        headers=alice_headers,
+        json={"old_password": "Password123!", "new_password": "AlicePass456!"},
+    )
+    assert changed.status_code == 200, changed.text
+    alice_headers = auth_headers(changed.json()["data"]["access_token"])
     assert (await client.get("/api/v1/users", headers=alice_headers)).status_code == 200
     assert (await client.get("/api/v1/roles", headers=alice_headers)).status_code == 403
 

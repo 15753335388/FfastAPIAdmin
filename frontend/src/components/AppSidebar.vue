@@ -1,32 +1,18 @@
 <script setup lang="ts">
-import { computed, type Component } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Avatar, DataBoard, Monitor, UserFilled } from '@element-plus/icons-vue'
 
-import { useAuthStore } from '@/stores/auth'
+import SidebarMenuItem from '@/components/SidebarMenuItem.vue'
+import { useMenuStore } from '@/stores/menu'
 
 withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: false })
 
 const emit = defineEmits<{ select: [path: string] }>()
 const route = useRoute()
-const auth = useAuthStore()
-
-interface MenuItem {
-  path: string
-  label: string
-  icon: Component
-  permission?: string
-}
-
-const allItems: MenuItem[] = [
-  { path: '/dashboard', label: '工作台', icon: DataBoard },
-  { path: '/users', label: '用户管理', icon: Monitor, permission: 'user:list' },
-  { path: '/roles', label: '角色管理', icon: UserFilled, permission: 'role:list' },
-  { path: '/profile', label: '个人中心', icon: Avatar },
-]
+const menuStore = useMenuStore()
 
 const items = computed(() =>
-  allItems.filter((item) => !item.permission || auth.hasPermission(item.permission)),
+  menuStore.menus.filter((item) => item.type !== 'button' && item.is_visible),
 )
 
 function handleSelect(path: string): void {
@@ -52,10 +38,7 @@ function handleSelect(path: string): void {
       active-text-color="#ffffff"
       @select="handleSelect"
     >
-      <el-menu-item v-for="item in items" :key="item.path" :index="item.path">
-        <el-icon><component :is="item.icon" /></el-icon>
-        <template #title>{{ item.label }}</template>
-      </el-menu-item>
+      <SidebarMenuItem v-for="item in items" :key="item.id" :item="item" />
     </el-menu>
 
     <div v-if="!collapsed" class="sidebar__footer">管理后台 · v0.1.0</div>

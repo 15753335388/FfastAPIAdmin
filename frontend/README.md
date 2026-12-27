@@ -52,23 +52,39 @@ frontend/
 │   ├── App.vue                  # 根路由出口
 │   ├── api/
 │   │   ├── client.ts            # Axios 实例、信封解包、错误归一化、401 单飞刷新与重试
-│   │   ├── auth.ts              # 登录、当前用户
+│   │   ├── auth.ts              # 登录、验证码、当前用户、修改密码、退出登录
 │   │   ├── users.ts             # 用户分页、创建、编辑、重置密码、删除
 │   │   ├── roles.ts             # 角色分页、选项、创建、编辑、删除
+│   │   ├── files.ts             # 文件上传（FormData/进度）、列表、Blob 下载与删除
+│   │   ├── logs.ts              # 操作日志、登录日志分页查询
+│   │   ├── menus.ts             # 菜单树、当前用户菜单与菜单 CRUD
+│   │   ├── departments.ts       # 部门树、扁平选项与部门 CRUD
+│   │   ├── configs.ts           # 系统配置 CRUD 与公开配置
+│   │   ├── dicts.ts             # 字典类型/字典项 CRUD 与按编码读取
 │   │   └── permissions.ts       # 权限项列表
-│   ├── types/                   # ApiResponse、User、Role、Permission 等类型及路由 meta 扩展
+│   ├── types/                   # ApiResponse、User、Role、Permission、File、Log、Config、Dict 等类型及路由 meta 扩展
 │   ├── stores/auth.ts           # 当前用户、会话清理、权限判断
-│   ├── router/index.ts          # 路由表、登录守卫、权限守卫、标题更新
+│   ├── router/index.ts          # 静态路由、登录/权限守卫、动态菜单加载、标题更新
+│   ├── router/dynamic.ts        # 按 /menus/my 安装/移除动态路由，import.meta.glob 解析视图组件
 │   ├── layouts/AdminLayout.vue  # 侧边导航、移动端抽屉、顶部用户菜单、内容区
 │   ├── components/
-│   │   ├── AppSidebar.vue       # 按权限过滤的侧边导航
+│   │   ├── AppSidebar.vue       # 读取菜单 store 渲染侧边导航
+│   │   ├── SidebarMenuItem.vue  # 递归渲染目录（el-sub-menu）与菜单（el-menu-item）
 │   │   ├── PageHeader.vue       # 页面标题、说明与操作区
+│   │   ├── FileUpload.vue       # 可复用上传组件（进度、预检、调用 /files/upload）
 │   │   └── ErrorState.vue       # 403/404 通用状态页
 │   ├── views/
 │   │   ├── login/LoginView.vue
 │   │   ├── dashboard/DashboardView.vue
 │   │   ├── users/               # 用户列表、用户表单对话框、重置密码对话框
 │   │   ├── roles/               # 角色列表、角色表单与权限分组多选
+│   │   ├── files/               # 文件管理：上传、筛选分页、预览、下载、删除
+│   │   ├── logs/                # 日志管理：操作日志/登录日志两个页签的筛选分页与详情
+│   │   ├── menus/               # 菜单管理：树形表格与菜单表单（目录/菜单/按钮）
+│   │   ├── departments/         # 组织架构：部门树表格与表单（上级部门、排序、负责人等）
+│   │   ├── configs/             # 系统配置：列表、按类型切换的值表单
+│   │   ├── dicts/               # 数据字典：类型列表、类型表单、字典项抽屉与表单
+│   │   ├── auth/                # 修改密码页（首次登录/密码过期强制跳转）
 │   │   ├── profile/ProfileView.vue
 │   │   └── error/               # 403、404
 │   ├── utils/
@@ -97,13 +113,16 @@ frontend/
 
 ## 权限与页面
 
-| 页面 / 操作 | 路由或按钮条件 | 说明                                                                                       |
-| ----------- | -------------- | ------------------------------------------------------------------------------------------ |
-| 登录        | 公开           | 已登录时访问登录页会自动回到目标页                                                         |
-| 工作台      | 登录即可       | 展示当前账号、角色、权限数量与有权限的快捷入口                                             |
-| 用户管理    | `user:list`    | 新增 `user:create`；编辑 `user:update`；重置密码 `user:reset_password`；删除 `user:delete` |
-| 角色管理    | `role:list`    | 新增 `role:create`；编辑 `role:update`；删除 `role:delete`                                 |
-| 个人中心    | 登录即可       | 展示角色与权限码，不提供后端不存在的改密接口                                               |
+| 页面 / 操作 | 路由或按钮条件 | 说明                                                                                                                     |
+| ----------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 登录        | 公开           | 已登录时访问登录页会自动回到目标页                                                                                       |
+| 工作台      | 登录即可       | 展示当前账号、角色、权限数量与有权限的快捷入口                                                                           |
+| 用户管理    | `user:list`    | 新增 `user:create`；编辑 `user:update`；重置密码 `user:reset_password`；强制下线 `user:force_logout`；删除 `user:delete` |
+| 角色管理    | `role:list`    | 新增 `role:create`；编辑 `role:update`；删除 `role:delete`                                                               |
+| 文件管理    | `file:list`    | 上传 `file:upload`；预览/下载 `file:read`；删除 `file:delete`                                                            |
+| 日志管理    | `log:list`     | 操作日志与登录日志查询（两个页签，各自筛选分页）                                                                         |
+| 个人中心    | 登录即可       | 展示角色与权限码                                                                                                         |
+| 修改密码    | 登录即可       | 原密码 + 新密码（复杂度校验），成功后更新令牌并刷新当前用户；强制改密时仅允许访问本页                                    |
 
 补充规则：
 
@@ -111,6 +130,7 @@ frontend/
 - 非超级管理员不能编辑、重置或删除超级管理员账号，也不能修改自己的角色/停用自己；页面会禁用相应操作，后端会再次校验。
 - 内置角色不可删除；内置角色编码不可修改；只有超级管理员可以编辑内置角色。
 - 修改当前账号资料或其绑定角色的权限后，页面会重新请求 `/auth/me` 刷新菜单与按钮状态。
+- 文件下载/预览通过带 `Authorization` 的 Blob 请求获取内容，不使用直链；错误响应若为 JSON Blob 会被请求层还原为 `ApiError`。
 
 ## 构建与部署
 

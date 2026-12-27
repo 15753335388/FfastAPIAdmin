@@ -5,7 +5,8 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { getErrorMessage } from '@/api/client'
 import { createRole, updateRole } from '@/api/roles'
 import type { Permission } from '@/types/permission'
-import type { Role, RoleCreatePayload, RoleUpdatePayload } from '@/types/role'
+import type { Role, RoleCreatePayload, RoleDataScope, RoleUpdatePayload } from '@/types/role'
+import { DATA_SCOPE_OPTIONS } from '@/utils/data-scope'
 import { groupPermissions } from '@/utils/permission'
 
 const props = defineProps<{
@@ -28,6 +29,7 @@ interface RoleForm {
   code: string
   description: string
   permission_ids: number[]
+  data_scope: RoleDataScope
 }
 
 const form = reactive<RoleForm>({
@@ -35,6 +37,7 @@ const form = reactive<RoleForm>({
   code: '',
   description: '',
   permission_ids: [],
+  data_scope: 'self',
 })
 
 const visible = computed({
@@ -69,11 +72,13 @@ function fillForm(): void {
     form.code = props.role.code
     form.description = props.role.description ?? ''
     form.permission_ids = props.role.permissions.map((permission) => permission.id)
+    form.data_scope = props.role.data_scope
   } else {
     form.name = ''
     form.code = ''
     form.description = ''
     form.permission_ids = []
+    form.data_scope = 'self'
   }
   nextTick(() => formRef.value?.clearValidate())
 }
@@ -93,6 +98,7 @@ async function handleSubmit(): Promise<void> {
   const base = {
     name: form.name.trim(),
     description: form.description.trim() || null,
+    data_scope: form.data_scope,
   }
   const permissionPart = props.permissionsAvailable
     ? { permission_ids: [...form.permission_ids] }
@@ -153,6 +159,16 @@ async function handleSubmit(): Promise<void> {
         <span v-if="isBuiltin" class="field-hint">内置角色编码不可修改</span>
       </el-form-item>
 
+      <el-form-item label="数据权限" prop="data_scope">
+        <el-select v-model="form.data_scope" :disabled="isBuiltin">
+          <el-option
+            v-for="item in DATA_SCOPE_OPTIONS"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+      </el-form-item>
       <el-form-item label="描述" prop="description">
         <el-input
           v-model="form.description"

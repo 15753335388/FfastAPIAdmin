@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { CircleCheck, Lock, User } from '@element-plus/icons-vue'
 
+import { getCaptcha } from '@/api/auth'
 import { getErrorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { safeRedirect } from '@/utils/navigation'
@@ -11,6 +12,7 @@ import { safeRedirect } from '@/utils/navigation'
 interface LoginForm {
   username: string
   password: string
+  captcha_code: string
 }
 
 const route = useRoute()
@@ -19,11 +21,42 @@ const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
-const form = reactive<LoginForm>({ username: '', password: '' })
+const form = reactive<LoginForm>({ username: '', password: '', captcha_code: '' })
 
-const rules: FormRules = {
+const captchaRequired = ref(false)
+const captchaId = ref('')
+const captchaImage = ref('')
+const captchaLoading = ref(false)
+
+const rules = computed<FormRules>(() => ({
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+  ...(captchaRequired.value
+    ? { captcha_code: [{ required: true, message: '请输入验证码', trigger: 'blur' }] }
+    : {}),
+}))
+
+async function loadCaptcha(): Promise<void> {
+  captchaLoading.value = true
+  try {
+    const data = await getCaptcha()
+    captchaId.value = data.captcha_id
+    captchaImage.value = data.image
+    form.captcha_code = ''
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '获取验证码失败'))
+  } finally {
+    captchaLoading.value = false
+  }
+}
+
+async function requireCaptcha(): Promise<void> {
+  if (!captchaRequired.value) {
+    captchaRequired.value = true
+    await loadCaptcha()
+    return
+  }
+  await loadCaptcha()
 }
 
 async function handleSubmit(): Promise<void> {
@@ -33,10 +66,23 @@ async function handleSubmit(): Promise<void> {
 
   submitting.value = true
   try {
-    await auth.login({ username: form.username.trim(), password: form.password })
+    const payload = {
+      username: form.username.trim(),
+      password: form.password,
+      ...(captchaRequired.value
+        ? { captcha_id: captchaId.value, captcha_code: form.captcha_code.trim() }
+        : {}),
+    }
+    await auth.login(payload)
     ElMessage.success('登录成功')
-    await router.replace(safeRedirect(route.query.redirect))
+    if (auth.user?.must_change_password) {
+      await router.replace({ name: 'change-password' })
+    } else {
+      await router.replace(safeRedirect(route.query.redirect))
+    }
   } catch (error) {
+    // 失败后展示验证码；达到阈值时服务端也会强制校验
+    await requireCaptcha()
     ElMessage.error(getErrorMessage(error, '登录失败，请检查账号和密码'))
   } finally {
     submitting.value = false
@@ -117,6 +163,27 @@ async function handleSubmit(): Promise<void> {
               :prefix-icon="Lock"
               show-password
             />
+          </el-form-item>
+
+          <el-form-item v-if="captchaRequired" label="验证码" prop="captcha_code">
+            <div class="captcha-row">
+              <el-input
+                v-model="form.captcha_code"
+                placeholder="请输入右侧验证码"
+                maxlength="6"
+                autocomplete="off"
+              />
+              <button
+                type="button"
+                class="captcha-image"
+                :disabled="captchaLoading"
+                title="点击刷新验证码"
+                @click="loadCaptcha"
+              >
+                <img v-if="captchaImage" :src="captchaImage" alt="验证码" />
+                <span v-else>加载中</span>
+              </button>
+            </div>
           </el-form-item>
 
           <el-button
@@ -274,6 +341,32 @@ async function handleSubmit(): Promise<void> {
 .login-card__submit {
   width: 100%;
   margin-top: 6px;
+}
+
+.captcha-row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+}
+
+.captcha-image {
+  display: grid;
+  flex: 0 0 120px;
+  place-items: center;
+  width: 120px;
+  height: 40px;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  background: #f8fafc;
+  border: 1px solid var(--app-border);
+  border-radius: 6px;
+}
+
+.captcha-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .login-card__tip {

@@ -14,6 +14,10 @@ class PermissionRepository(BaseRepository[Permission]):
         stmt = select(Permission).order_by(Permission.id)
         return list((await self.session.execute(stmt)).scalars().all())
 
+    async def code_exists(self, code: str) -> bool:
+        stmt = select(Permission.id).where(Permission.code == code).limit(1)
+        return (await self.session.execute(stmt)).scalar_one_or_none() is not None
+
     async def get_by_ids(self, permission_ids: list[int]) -> list[Permission]:
         """批量查询；调用方通过比较返回数量判断是否存在无效 ID。"""
         if not permission_ids:

@@ -3,7 +3,7 @@
 前后端分离的管理后台基础环境：
 
 - **backend/**：FastAPI + Pydantic v2 + SQLAlchemy 2（异步）+ MySQL，内置 JWT 双令牌、RBAC、Alembic、统一响应/异常和接口测试。
-- **frontend/**：Vue 3 + TypeScript + Vite + Element Plus + Pinia，包含登录、后台布局、用户管理、角色管理、个人中心和 403/404，直接对接后端 `/api/v1`。
+- **frontend/**：Vue 3 + TypeScript + Vite + Element Plus + Pinia，包含登录、后台布局、用户管理、角色管理、组织架构、菜单管理、文件管理、日志管理、系统配置、数据字典、个人中心和 403/404，直接对接后端 `/api/v1`。
 
 ## 目录结构
 
@@ -25,7 +25,7 @@ faskAPIAdmin/
 │   │   ├── stores/              # Pinia 会话与权限状态
 │   │   ├── router/              # 路由与登录/权限守卫
 │   │   ├── layouts/             # 后台整体布局
-│   │   ├── views/               # 登录、工作台、用户、角色、个人中心、错误页
+│   │   ├── views/               # 登录、工作台、用户、角色、组织架构、菜单、文件、日志、配置、字典、个人中心、错误页
 │   │   ├── components/          # 侧边栏、页头、表单对话框、错误状态
 │   │   ├── utils/               # 令牌存储、权限判断、UTC 时间格式化
 │   │   └── styles/              # 主题与全局样式
@@ -94,7 +94,7 @@ pnpm dev
 
 - 后端统一响应为 `{code, message, data, request_id}`；前端请求层负责解包 `data` 并把业务错误转换为提示。
 - 访问令牌由前端随请求头 `Authorization: Bearer ...` 发送；遇到 401 时使用 refresh token 单飞刷新并重试一次，刷新失败清理会话并回到登录页。
-- 前端路由和按钮按权限码显示，超级管理员不受限制。完整使用用户管理还需 `role:list`（加载角色选项），完整使用角色管理还需 `permission:list`（加载权限选项）；内置超级管理员默认拥有全部 12 项权限。
+- 前端路由和按钮按权限码显示，超级管理员不受限制。完整使用用户管理还需 `role:list`（加载角色选项），完整使用角色管理还需 `permission:list`（加载权限选项）；内置超级管理员默认拥有全部 38 项权限。
 - 后端时间字段为 UTC 不带时区的 ISO 字符串，前端展示前会按 UTC 解析再转换为本地时间。
 
 ## 文档

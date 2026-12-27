@@ -15,13 +15,20 @@ get_settings.cache_clear()
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
-from sqlalchemy import delete  # noqa: E402
+from sqlalchemy import delete, update  # noqa: E402
 
 from app.core.permissions import PERMISSION_DEFINITIONS  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.database_admin import ensure_database  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.auth import Captcha, TokenBlacklist  # noqa: E402
+from app.models.config import SystemConfig  # noqa: E402
+from app.models.department import Department  # noqa: E402
+from app.models.dict import DictItem, DictType  # noqa: E402
+from app.models.file import FileRecord  # noqa: E402
+from app.models.log import LoginLog, OperationLog  # noqa: E402
+from app.models.menu import Menu  # noqa: E402
 from app.models.permission import Permission  # noqa: E402
 from app.models.role import Role, sys_role_permissions  # noqa: E402
 from app.models.user import User, sys_user_roles  # noqa: E402
@@ -36,7 +43,20 @@ async def prepare_database():
     async with SessionLocal() as session:
         await session.execute(delete(sys_user_roles))
         await session.execute(delete(sys_role_permissions))
+        await session.execute(delete(FileRecord))
+        await session.execute(delete(OperationLog))
+        await session.execute(delete(LoginLog))
+        await session.execute(delete(TokenBlacklist))
+        await session.execute(delete(Captcha))
+        await session.execute(delete(DictItem))
+        await session.execute(delete(DictType))
+        await session.execute(delete(SystemConfig))
+        await session.execute(update(Menu).values(parent_id=None))
+        await session.execute(delete(Menu))
         await session.execute(delete(User))
+        # 部门自关联外键为 RESTRICT，先解除父子关系再整表清理
+        await session.execute(update(Department).values(parent_id=None))
+        await session.execute(delete(Department))
         await session.execute(delete(Role))
         await session.execute(delete(Permission))
         # 与正式环境种子保持一致的基础权限项

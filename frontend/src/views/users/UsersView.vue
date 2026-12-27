@@ -3,11 +3,13 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 
+import { listDepartmentOptions } from '@/api/departments'
 import { listRoleOptions } from '@/api/roles'
 import { getErrorMessage } from '@/api/client'
-import { deleteUser, listUsers } from '@/api/users'
+import { deleteUser, forceLogoutUser, listUsers } from '@/api/users'
 import PageHeader from '@/components/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
+import type { DepartmentOption } from '@/types/department'
 import type { RoleBrief } from '@/types/role'
 import type { User, UserQuery } from '@/types/user'
 import { formatDateTime } from '@/utils/datetime'
@@ -31,6 +33,7 @@ const resetVisible = ref(false)
 const resetUser = ref<User | null>(null)
 
 const roleOptions = ref<RoleBrief[]>([])
+const departmentOptions = ref<DepartmentOption[]>([])
 const rolesLoaded = ref(false)
 const rolesAvailable = ref(false)
 
@@ -38,6 +41,7 @@ const canCreate = computed(() => auth.hasPermission('user:create'))
 const canUpdate = computed(() => auth.hasPermission('user:update'))
 const canDelete = computed(() => auth.hasPermission('user:delete'))
 const canReset = computed(() => auth.hasPermission('user:reset_password'))
+const canForceLogout = computed(() => auth.hasPermission('user:force_logout'))
 
 async function loadUsers(): Promise<void> {
   loading.value = true
@@ -107,17 +111,26 @@ async function ensureRoleOptions(): Promise<void> {
   }
 }
 
+async function ensureDepartmentOptions(): Promise<void> {
+  try {
+    departmentOptions.value = await listDepartmentOptions()
+  } catch (error) {
+    departmentOptions.value = []
+    ElMessage.warning(getErrorMessage(error, '无法加载部门列表，可稍后重试'))
+  }
+}
+
 async function openCreate(): Promise<void> {
   formMode.value = 'create'
   formUser.value = null
-  await ensureRoleOptions()
+  await Promise.all([ensureRoleOptions(), ensureDepartmentOptions()])
   formVisible.value = true
 }
 
 async function openEdit(user: User): Promise<void> {
   formMode.value = 'edit'
   formUser.value = user
-  await ensureRoleOptions()
+  await Promise.all([ensureRoleOptions(), ensureDepartmentOptions()])
   formVisible.value = true
 }
 
@@ -140,6 +153,29 @@ async function handleFormSaved(): Promise<void> {
 
 function canManageTarget(user: User): boolean {
   return auth.isSuperuser || !user.is_superuser
+}
+
+async function handleForceLogout(user: User): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定强制用户「${user.username}」下线吗？该账号所有已登录会话将立即失效。`,
+      '强制下线',
+      {
+        type: 'warning',
+        confirmButtonText: '确认下线',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+
+  try {
+    await forceLogoutUser(user.id)
+    ElMessage.success('用户已强制下线')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error))
+  }
 }
 
 async function handleDelete(user: User): Promise<void> {
@@ -221,6 +257,12 @@ onMounted(() => {
           <template #default="{ row }">{{ row.email || '-' }}</template>
         </el-table-column>
 
+        <el-table-column label="部门" min-width="130">
+          <template #default="{ row }">
+            {{ row.department?.name || '-' }}
+          </template>
+        </el-table-column>
+
         <el-table-column label="角色" min-width="190">
           <template #default="{ row }">
             <div v-if="row.roles.length" class="tag-list">
@@ -254,9 +296,9 @@ onMounted(() => {
         </el-table-column>
 
         <el-table-column
-          v-if="canUpdate || canReset || canDelete"
+          v-if="canUpdate || canReset || canForceLogout || canDelete"
           label="操作"
-          width="210"
+          width="280"
           fixed="right"
         >
           <template #default="{ row }">
@@ -280,6 +322,16 @@ onMounted(() => {
                 @click="openReset(row)"
               >
                 重置密码
+              </el-button>
+              <el-button
+                v-if="canForceLogout"
+                link
+                type="warning"
+                size="small"
+                :disabled="!canManageTarget(row)"
+                @click="handleForceLogout(row)"
+              >
+                强制下线
               </el-button>
               <el-button
                 v-if="canDelete"
@@ -316,6 +368,7 @@ onMounted(() => {
       :user="formUser"
       :roles="roleOptions"
       :roles-available="rolesAvailable"
+      :departments="departmentOptions"
       @success="handleFormSaved"
     />
 
