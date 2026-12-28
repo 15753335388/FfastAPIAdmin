@@ -9,6 +9,8 @@ from app.api.responses import success
 from app.core.permissions import Perm
 from app.schemas.common import ApiResponse
 from app.schemas.ops import (
+    DeployHistoryPage,
+    DeployRecordOut,
     OpsConfigOut,
     OpsConfigUpdate,
     OpsSyncResult,
@@ -17,6 +19,7 @@ from app.schemas.ops import (
     PipelineRunPage,
     PipelineTriggerOut,
     PipelineTriggerRequest,
+    RollbackRequest,
 )
 
 router = APIRouter(prefix="/ops", tags=["运维发布"])
@@ -121,3 +124,36 @@ async def rerun_pipeline(
 ) -> ApiResponse[None]:
     message = await service.rerun(run_id, payload, actor)
     return success(None, request, message=message)
+
+
+@router.get(
+    "/deployments",
+    response_model=ApiResponse[DeployHistoryPage],
+    summary="部署历史",
+)
+async def list_deployments(
+    request: Request,
+    service: OpsServiceDep,
+    _: None = Depends(require_permissions(Perm.OPS_READ)),
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> ApiResponse[DeployHistoryPage]:
+    data = await service.list_deployments(page=page, page_size=page_size)
+    return success(data, request)
+
+
+@router.post(
+    "/deployments/{record_id}/rollback",
+    response_model=ApiResponse[DeployRecordOut],
+    summary="回滚到指定部署镜像",
+)
+async def rollback_deployment(
+    request: Request,
+    record_id: Annotated[int, Path(ge=1)],
+    payload: RollbackRequest,
+    actor: CurrentUser,
+    service: OpsServiceDep,
+    _: None = Depends(require_permissions(Perm.OPS_RUN)),
+) -> ApiResponse[DeployRecordOut]:
+    record = await service.rollback(record_id, payload, actor)
+    return success(record, request, message="已触发回滚")

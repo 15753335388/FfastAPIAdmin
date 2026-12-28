@@ -6,7 +6,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import MYSQL_TABLE_KWARGS, Base, TimestampMixin
@@ -65,3 +65,32 @@ class OpsConfig(TimestampMixin, Base):
     last_apply_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_by_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_by_username: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+
+class DeployRecord(TimestampMixin, Base):
+    """sys_deploy_record：部署/回滚历史记录（含自动同步的 main 推送部署）。"""
+
+    __tablename__ = "sys_deploy_record"
+    __table_args__ = (
+        Index("ix_sys_deploy_record_workflow_run_id", "workflow_run_id"),
+        Index("ix_sys_deploy_record_status", "status"),
+        Index("ix_sys_deploy_record_created_at", "created_at"),
+        MYSQL_TABLE_KWARGS,
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    action: Mapped[str] = mapped_column(String(20), nullable=False, default="deploy")
+    trigger: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
+    workflow_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    image_repo: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    image_tag: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    branch: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    commit_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    commit_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    operator_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    operator_username: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    source_record_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -1,5 +1,7 @@
 import { request } from '@/api/client'
 import type {
+  DeployHistoryPage,
+  DeployRecord,
   OpsConfig,
   OpsConfigUpdate,
   OpsSyncResult,
@@ -8,6 +10,7 @@ import type {
   PipelineRunQuery,
   PipelineTriggerPayload,
   PipelineTriggerResult,
+  RollbackPayload,
 } from '@/types/ops'
 
 export function getOpsConfig(): Promise<OpsConfig> {
@@ -43,5 +46,20 @@ export function rerunPipeline(runId: number, failedOnly = true): Promise<null> {
     url: `/ops/pipeline/runs/${runId}/rerun`,
     method: 'post',
     data: { failed_only: failedOnly },
+  })
+}
+
+export function listDeployments(params: {
+  page?: number
+  page_size?: number
+}): Promise<DeployHistoryPage> {
+  return request<DeployHistoryPage>({ url: '/ops/deployments', method: 'get', params })
+}
+
+export function rollbackDeployment(id: number, payload: RollbackPayload): Promise<DeployRecord> {
+  return request<DeployRecord>({
+    url: `/ops/deployments/${id}/rollback`,
+    method: 'post',
+    data: payload,
   })
 }

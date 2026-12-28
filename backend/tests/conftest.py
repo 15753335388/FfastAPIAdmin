@@ -36,7 +36,7 @@ from app.models.file import FileRecord  # noqa: E402
 from app.models.log import LoginLog, OperationLog  # noqa: E402
 from app.models.menu import Menu  # noqa: E402
 from app.models.notification import Notification  # noqa: E402
-from app.models.ops import OpsConfig  # noqa: E402
+from app.models.ops import DeployRecord, OpsConfig  # noqa: E402
 from app.models.permission import Permission  # noqa: E402
 from app.models.role import Role, sys_role_permissions  # noqa: E402
 from app.models.task import Task  # noqa: E402
@@ -61,6 +61,7 @@ async def prepare_database():
         await session.execute(delete(Notification))
         await session.execute(delete(Task))
         await session.execute(delete(OpsConfig))
+        await session.execute(delete(DeployRecord))
         await session.execute(delete(OperationLog))
         await session.execute(delete(LoginLog))
         await session.execute(delete(TokenBlacklist))

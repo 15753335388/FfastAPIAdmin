@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 AuthType = Literal["key", "password"]
 WorkflowKey = Literal["ci-cd", "ops"]
@@ -219,8 +219,9 @@ class PipelineTriggerRequest(BaseModel):
     ref: str | None = Field(default=None, max_length=100)
     deploy: bool = False
     operation: OpsOperation | None = None
+    note: str | None = Field(default=None, max_length=255)
 
-    @field_validator("ref", mode="before")
+    @field_validator("ref", "note", mode="before")
     @classmethod
     def normalize_ref(cls, value: object) -> object:
         return _strip_optional(value)
@@ -240,3 +241,44 @@ class PipelineTriggerOut(BaseModel):
 
 class PipelineRerunRequest(BaseModel):
     failed_only: bool = True
+
+
+class RollbackRequest(BaseModel):
+    """回滚请求：可选回滚原因。"""
+
+    note: str | None = Field(default=None, max_length=255)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def normalize_note(cls, value: object) -> object:
+        return _strip_optional(value)
+
+
+class DeployRecordOut(BaseModel):
+    """部署/回滚历史记录；operator_username 为不可变快照。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    action: str
+    trigger: str
+    workflow_run_id: int | None
+    image_repo: str | None
+    image_tag: str | None
+    branch: str | None
+    commit_sha: str | None
+    commit_title: str | None
+    note: str
+    status: str
+    operator_id: int | None
+    operator_username: str | None
+    source_record_id: int | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DeployHistoryPage(BaseModel):
+    total: int
+    items: list[DeployRecordOut]

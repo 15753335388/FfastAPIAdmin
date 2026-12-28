@@ -7,15 +7,23 @@ import { getErrorMessage } from '@/api/client'
 import {
   getOpsConfig,
   getPipelineRunDetail,
+  listDeployments,
   listPipelineRuns,
   rerunPipeline,
+  rollbackDeployment,
   syncOpsSecrets,
   triggerPipeline,
   updateOpsConfig,
 } from '@/api/ops'
 import PageHeader from '@/components/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { OpsConfig, OpsConfigUpdate, PipelineJob, PipelineRun } from '@/types/ops'
+import type {
+  DeployRecord,
+  OpsConfig,
+  OpsConfigUpdate,
+  PipelineJob,
+  PipelineRun,
+} from '@/types/ops'
 import { formatDateTime } from '@/utils/datetime'
 
 const auth = useAuthStore()
@@ -27,7 +35,7 @@ const githubConfigured = computed(() =>
   ),
 )
 
-const activeTab = ref<'pipeline' | 'config'>('pipeline')
+const activeTab = ref<'pipeline' | 'config' | 'history'>('pipeline')
 
 // ---------- 配置 ----------
 const config = ref<OpsConfig | null>(null)
@@ -266,7 +274,7 @@ const branchFilter = ref('')
 
 const triggerVisible = ref(false)
 const triggerSaving = ref(false)
-const triggerForm = reactive({ branch: 'main', deploy: false })
+const triggerForm = reactive({ branch: 'main', deploy: false, note: '' })
 const opsActionLoading = ref(false)
 
 const detailVisible = ref(false)
@@ -401,6 +409,7 @@ function openTrigger(): void {
   }
   triggerForm.branch = form.github_branch || 'main'
   triggerForm.deploy = false
+  triggerForm.note = ''
   triggerVisible.value = true
 }
 
@@ -412,6 +421,7 @@ async function handleTriggerSubmit(): Promise<void> {
       workflow: 'ci-cd',
       ref: triggerForm.branch.trim() || 'main',
       deploy: triggerForm.deploy,
+      note: triggerForm.note.trim() || undefined,
     })
     ElMessage.success(result.message)
     triggerVisible.value = false
@@ -512,9 +522,108 @@ function startPolling(): void {
   }, 15000)
 }
 
+// ---------- 部署历史 ----------
+const deployments = ref<DeployRecord[]>([])
+const deployTotal = ref(0)
+const deployLoading = ref(false)
+const deployError = ref('')
+const deployPage = reactive({ page: 1, pageSize: 20 })
+const rollingBackId = ref<number | null>(null)
+
+const DEPLOY_STATUS_LABELS: Record<string, string> = {
+  pending: '等待中',
+  running: '执行中',
+  success: '成功',
+  failed: '失败',
+  cancelled: '已取消',
+}
+const TRIGGER_LABELS: Record<string, string> = {
+  manual: '手动',
+  push: '自动推送',
+  rollback: '回滚',
+}
+
+function deployStatusTag(status: string): 'success' | 'danger' | 'warning' | 'info' | 'primary' {
+  if (status === 'success') return 'success'
+  if (status === 'failed') return 'danger'
+  if (status === 'running') return 'warning'
+  if (status === 'cancelled') return 'info'
+  return 'primary'
+}
+
+function deployStatusLabel(status: string): string {
+  return DEPLOY_STATUS_LABELS[status] ?? status
+}
+
+function deployGithubUrl(record: DeployRecord): string | null {
+  if (!record.workflow_run_id || !config.value?.github_owner || !config.value?.github_repo) {
+    return null
+  }
+  return `https://github.com/${config.value.github_owner}/${config.value.github_repo}/actions/runs/${record.workflow_run_id}`
+}
+
+async function loadDeployments(): Promise<void> {
+  deployLoading.value = true
+  try {
+    const page = await listDeployments({
+      page: deployPage.page,
+      page_size: deployPage.pageSize,
+    })
+    deployments.value = page.items
+    deployTotal.value = page.total
+    deployError.value = ''
+  } catch (error) {
+    deployments.value = []
+    deployTotal.value = 0
+    deployError.value = getErrorMessage(error, '加载部署历史失败')
+  } finally {
+    deployLoading.value = false
+  }
+}
+
+function handleDeploySearch(): void {
+  deployPage.page = 1
+  void loadDeployments()
+}
+
+async function handleRollback(record: DeployRecord): Promise<void> {
+  if (!canRun.value || rollingBackId.value !== null) return
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      `将回滚后端镜像到 ${record.image_tag}，并在存在快照时恢复对应前端静态文件。\n` +
+        '不会降级或恢复数据库结构，请确认旧版本兼容当前数据库。',
+      '回滚部署',
+      {
+        type: 'warning',
+        confirmButtonText: '确认回滚',
+        cancelButtonText: '取消',
+        inputPlaceholder: '回滚原因（可选）',
+        inputValue: '',
+        inputValidator: (value: string) => (value ?? '').length <= 255 || '最多 255 个字符',
+      },
+    )
+    reason = result.value?.trim() ?? ''
+  } catch {
+    return
+  }
+  rollingBackId.value = record.id
+  try {
+    await rollbackDeployment(record.id, { note: reason || undefined })
+    ElMessage.success(`已触发回滚至 ${record.image_tag}`)
+    await Promise.all([loadDeployments(), loadRuns(true), loadConfig()])
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '触发回滚失败'))
+  } finally {
+    rollingBackId.value = null
+  }
+}
+
 async function handleTabChange(): Promise<void> {
   if (activeTab.value === 'pipeline') {
     await loadRuns()
+  } else if (activeTab.value === 'history') {
+    await loadDeployments()
   } else {
     await loadConfig()
   }
@@ -537,7 +646,11 @@ onBeforeUnmount(() => {
       title="运维发布"
       description="查看并触发 GitHub Actions 流水线，管理部署目标、凭据与服务器白名单配置（敏感值仅加密保存不回显）。"
     >
-      <el-button :icon="Refresh" :loading="runsLoading || configLoading" @click="handleTabChange">
+      <el-button
+        :icon="Refresh"
+        :loading="runsLoading || configLoading || deployLoading"
+        @click="handleTabChange"
+      >
         刷新
       </el-button>
     </PageHeader>
@@ -974,6 +1087,121 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </el-tab-pane>
+
+        <el-tab-pane label="部署历史" name="history">
+          <el-alert
+            v-if="deployError"
+            class="ops-alert"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="deployError"
+          />
+          <el-alert
+            v-else-if="config && !githubConfigured"
+            class="ops-alert"
+            type="info"
+            :closable="false"
+            show-icon
+            title="GitHub 集成未配置时无法自动同步线上部署与运行状态，仅显示站内已记录的部署/回滚。"
+          />
+          <div class="filter-bar">
+            <el-button
+              type="primary"
+              :icon="Refresh"
+              :loading="deployLoading"
+              @click="loadDeployments"
+            >
+              刷新
+            </el-button>
+            <el-button @click="handleDeploySearch">第一页</el-button>
+          </div>
+          <el-table v-loading="deployLoading" :data="deployments" row-key="id" stripe>
+            <el-table-column label="时间" width="170">
+              <template #default="{ row }">
+                {{ row.created_at ? formatDateTime(row.created_at) : '-' }}
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="92">
+              <template #default="{ row }">
+                <el-tag
+                  :type="row.action === 'rollback' ? 'warning' : 'primary'"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ row.action === 'rollback' ? '回滚' : '部署' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="版本 / 提交" min-width="220">
+              <template #default="{ row }">
+                <p class="run-title">{{ row.image_tag || '-' }}</p>
+                <p class="run-sub">
+                  {{ row.branch || '-' }} · {{ shortSha(row.commit_sha || '') }}
+                  <template v-if="row.commit_title"> · {{ row.commit_title }}</template>
+                </p>
+                <p v-if="row.note" class="run-sub">说明：{{ row.note }}</p>
+              </template>
+            </el-table-column>
+            <el-table-column label="触发方式" width="100">
+              <template #default="{ row }">
+                {{ TRIGGER_LABELS[row.trigger] ?? row.trigger }}
+              </template>
+            </el-table-column>
+            <el-table-column label="操作人" width="110">
+              <template #default="{ row }">
+                {{ row.operator_username || '自动' }}
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <el-tag :type="deployStatusTag(row.status)" size="small" effect="plain">
+                  {{ deployStatusLabel(row.status) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="170" fixed="right">
+              <template #default="{ row }">
+                <div class="table-actions">
+                  <el-button
+                    v-if="canRun && row.status === 'success' && row.image_tag"
+                    link
+                    type="warning"
+                    size="small"
+                    :loading="rollingBackId === row.id"
+                    @click="handleRollback(row)"
+                  >
+                    回滚
+                  </el-button>
+                  <el-button
+                    v-if="deployGithubUrl(row)"
+                    link
+                    type="primary"
+                    size="small"
+                    tag="a"
+                    :href="deployGithubUrl(row) ?? undefined"
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    GitHub
+                  </el-button>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="pagination-bar">
+            <el-pagination
+              v-model:current-page="deployPage.page"
+              v-model:page-size="deployPage.pageSize"
+              :total="deployTotal"
+              :page-sizes="[10, 20, 50]"
+              layout="total, sizes, prev, pager, next"
+              background
+              @size-change="handleDeploySearch"
+              @current-change="loadDeployments()"
+            />
+          </div>
+        </el-tab-pane>
       </el-tabs>
     </section>
 
@@ -991,6 +1219,14 @@ onBeforeUnmount(() => {
           <el-checkbox v-model="triggerForm.deploy">
             构建镜像后自动部署到生产服务器（deploy=true）
           </el-checkbox>
+        </el-form-item>
+        <el-form-item label="变更说明">
+          <el-input
+            v-model="triggerForm.note"
+            maxlength="255"
+            placeholder="可选，会记录到部署历史"
+            show-word-limit
+          />
         </el-form-item>
       </el-form>
       <template #footer>

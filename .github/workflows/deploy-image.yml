@@ -1,0 +1,92 @@
+name: Deploy Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 要部署的历史镜像标签（如 sha-213a35737d5c）
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-image:
+    name: 按镜像标签回滚
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 校验镜像标签
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${IMAGE_TAG}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$ ]]; then
+            echo "::error::非法的镜像标签：${IMAGE_TAG}"
+            exit 1
+          fi
+      - name: 检查部署 Secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_AUTH_METHOD: ${{ secrets.DEPLOY_AUTH_METHOD || 'key' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_PASSWORD: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [[ -z "${DEPLOY_HOST}" ]] && missing="${missing} DEPLOY_HOST"
+          [[ -z "${DEPLOY_USER}" ]] && missing="${missing} DEPLOY_USER"
+          if [[ "${DEPLOY_AUTH_METHOD}" == "password" ]]; then
+            [[ -z "${DEPLOY_SSH_PASSWORD}" ]] && missing="${missing} DEPLOY_SSH_PASSWORD"
+          else
+            [[ -z "${DEPLOY_SSH_KEY}" ]] && missing="${missing} DEPLOY_SSH_KEY"
+          fi
+          if [[ -n "${missing}" ]]; then
+            echo "::error::缺少部署 Secrets:${missing}"
+            exit 1
+          fi
+      - name: 配置部署 SSH
+        uses: ./.github/actions/setup-deploy-ssh
+        with:
+          auth_method: ${{ secrets.DEPLOY_AUTH_METHOD || 'key' }}
+          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
+          ssh_password: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+          host: ${{ secrets.DEPLOY_HOST }}
+          port: ${{ secrets.DEPLOY_PORT || '22' }}
+      - name: 上传部署脚本
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "set -euo pipefail; cd /opt/fastapi-admin/deploy; test -f .env.production; cp -f docker-compose.yml docker-compose.yml.bak"
+          ci-scp -P "${DEPLOY_PORT}" \
+            deploy/docker-compose.yml deploy/deploy_remote.sh \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/"
+      - name: 按指定标签部署镜像
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          API_IMAGE="ghcr.io/${owner}/fastapi-admin-api:${IMAGE_TAG}"
+          ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "docker login ghcr.io -u '${REGISTRY_USER}' --password-stdin" <<< "${REGISTRY_TOKEN}"
+          ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "chmod +x /opt/fastapi-admin/deploy/deploy_remote.sh && SKIP_MIGRATIONS=true ROLLBACK_FRONTEND_TAG='${IMAGE_TAG}' API_IMAGE='${API_IMAGE}' /opt/fastapi-admin/deploy/deploy_remote.sh"

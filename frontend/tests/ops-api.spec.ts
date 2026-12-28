@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http } from '@/api/client'
 import {
   getOpsConfig,
+  listDeployments,
   listPipelineRuns,
   rerunPipeline,
+  rollbackDeployment,
   syncOpsSecrets,
   triggerPipeline,
   updateOpsConfig,
@@ -149,5 +151,88 @@ describe('ops api', () => {
 
     await rerunPipeline(9001, true)
     expect(JSON.parse(httpMock.history.post[0]?.data as string)).toEqual({ failed_only: true })
+  })
+})
+
+describe('ops deployment history api', () => {
+  let httpMock: MockAdapter
+
+  beforeEach(() => {
+    httpMock = new MockAdapter(http)
+  })
+
+  afterEach(() => {
+    httpMock.restore()
+  })
+
+  it('查询部署历史并支持按页', async () => {
+    httpMock.onGet('/ops/deployments').reply(200, {
+      code: 0,
+      message: 'success',
+      data: {
+        total: 1,
+        items: [
+          {
+            id: 7,
+            action: 'deploy',
+            trigger: 'push',
+            workflow_run_id: 9002,
+            image_repo: 'ghcr.io/owner/fastapi-admin-api',
+            image_tag: 'sha-1234567890ab',
+            branch: 'main',
+            commit_sha: '1234567890abcdef',
+            commit_title: 'feat: test',
+            note: '',
+            status: 'success',
+            operator_id: null,
+            operator_username: 'owner',
+            source_record_id: null,
+            started_at: '2026-12-28T08:00:00Z',
+            finished_at: '2026-12-28T08:03:00Z',
+            created_at: '2026-12-28T08:00:00Z',
+            updated_at: '2026-12-28T08:03:00Z',
+          },
+        ],
+      },
+      request_id: null,
+    })
+
+    const page = await listDeployments({ page: 1, page_size: 20 })
+    expect(page.total).toBe(1)
+    expect(page.items[0].image_tag).toBe('sha-1234567890ab')
+    expect(httpMock.history.get[0]?.params).toEqual({ page: 1, page_size: 20 })
+  })
+
+  it('触发回滚提交镜像记录 id 与原因', async () => {
+    httpMock.onPost('/ops/deployments/7/rollback').reply(200, {
+      code: 0,
+      message: '已触发回滚',
+      data: {
+        id: 8,
+        action: 'rollback',
+        trigger: 'manual',
+        workflow_run_id: 9100,
+        image_repo: 'ghcr.io/owner/fastapi-admin-api',
+        image_tag: 'sha-1234567890ab',
+        branch: 'main',
+        commit_sha: '1234567890abcdef',
+        commit_title: 'feat: test',
+        note: '回滚原因',
+        status: 'pending',
+        operator_id: 1,
+        operator_username: 'root',
+        source_record_id: 7,
+        started_at: null,
+        finished_at: null,
+        created_at: '2026-12-28T09:00:00Z',
+        updated_at: '2026-12-28T09:00:00Z',
+      },
+      request_id: null,
+    })
+
+    const record = await rollbackDeployment(7, { note: '回滚原因' })
+    expect(record.action).toBe('rollback')
+    expect(record.image_tag).toBe('sha-1234567890ab')
+    expect(JSON.parse(httpMock.history.post[0]?.data as string)).toEqual({ note: '回滚原因' })
   })
 })

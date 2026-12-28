@@ -136,10 +136,41 @@ export interface PipelineTriggerPayload {
   ref?: string
   deploy?: boolean
   operation?: 'test-connection' | 'apply-env'
+  note?: string
 }
 
 export interface PipelineTriggerResult {
   message: string
   run_id: number | null
   html_url: string | null
+}
+
+export interface DeployRecord {
+  id: number
+  action: 'deploy' | 'rollback' | string
+  trigger: 'manual' | 'push' | 'rollback' | string
+  workflow_run_id: number | null
+  image_repo: string | null
+  image_tag: string | null
+  branch: string | null
+  commit_sha: string | null
+  commit_title: string | null
+  note: string
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | string
+  operator_id: number | null
+  operator_username: string | null
+  source_record_id: number | null
+  started_at: string | null
+  finished_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface DeployHistoryPage {
+  total: number
+  items: DeployRecord[]
+}
+
+export interface RollbackPayload {
+  note?: string
 }

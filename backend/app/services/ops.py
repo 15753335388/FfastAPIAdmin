@@ -2,6 +2,8 @@
 
 import json
 import logging
+import re
+from datetime import UTC, datetime
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,10 +15,13 @@ from app.core.crypto import (
     encrypt_secret,
 )
 from app.core.exceptions import AppError, ErrorCode
-from app.models.ops import OpsConfig
+from app.models.ops import DeployRecord, OpsConfig
 from app.models.user import User
+from app.repositories.deploy import DeployRecordRepository
 from app.repositories.ops import OpsConfigRepository
 from app.schemas.ops import (
+    DeployHistoryPage,
+    DeployRecordOut,
     OpsConfigOut,
     OpsConfigUpdate,
     OpsSyncResult,
@@ -27,6 +32,7 @@ from app.schemas.ops import (
     PipelineRunPage,
     PipelineTriggerOut,
     PipelineTriggerRequest,
+    RollbackRequest,
 )
 from app.services.common import commit_or_conflict
 from app.services.github_actions import GitHubClient, GitHubSettings
@@ -65,6 +71,41 @@ _REQUIRED_COLUMNS = {
 }
 
 
+_IMAGE_TAG_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$")
+
+
+def _parse_gh_time(value: str | None) -> datetime | None:
+    """把 GitHub 返回的 UTC ISO 时间转为数据库使用的 UTC 朴素时间。"""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
+
+
+def _run_status(run: dict) -> str:
+    if run.get("status") == "completed":
+        conclusion = run.get("conclusion")
+        if conclusion == "success":
+            return "success"
+        if conclusion == "cancelled":
+            return "cancelled"
+        return "failed"
+    if run.get("status") == "in_progress":
+        return "running"
+    return "pending"
+
+
+def _tag_from_sha(sha: str | None) -> str | None:
+    if not sha or len(sha) < 12:
+        return None
+    return f"sha-{sha[:12]}"
+
+
 def _bad_request(message: str) -> AppError:
     return AppError(ErrorCode.BAD_REQUEST, message, status_code=400)
 
@@ -78,6 +119,7 @@ class OpsService:
     ) -> None:
         self.session = session
         self.configs = OpsConfigRepository(session)
+        self.deploys = DeployRecordRepository(session)
         self.github_transport = github_transport
 
     # ---------- 配置读写 ----------
@@ -237,6 +279,10 @@ class OpsService:
         return self._to_out(row)
 
     # ---------- GitHub 客户端 ----------
+    def _image_repo(self, row: OpsConfig) -> str:
+        owner = (row.github_owner or "").lower()
+        return f"ghcr.io/{owner}/fastapi-admin-api"
+
     def _github_client(self, row: OpsConfig) -> GitHubClient:
         if not row.github_owner or not row.github_repo:
             raise _bad_request("请先配置 GitHub 仓库 owner 与 repo")
@@ -303,23 +349,47 @@ class OpsService:
 
         run_id: int | None = None
         html_url: str | None = None
+        run_info: dict | None = None
         try:
             latest = await client.list_runs(workflow_key=payload.workflow, branch=ref, per_page=5)
             candidates = [
                 item for item in latest["items"] if item.get("event") == "workflow_dispatch"
             ]
             if candidates:
-                run_id = candidates[0]["id"]
-                html_url = candidates[0].get("html_url")
+                run_info = candidates[0]
+                run_id = run_info["id"]
+                html_url = run_info.get("html_url")
         except AppError:
             # 触发已成功；最新运行查询失败不影响返回
             pass
 
+        changed = False
         if payload.workflow == "ops" and run_id is not None:
             if payload.operation == "test-connection":
                 row.last_test_run_id = run_id
             elif payload.operation == "apply-env":
                 row.last_apply_run_id = run_id
+            changed = True
+        if payload.workflow == "ci-cd" and payload.deploy:
+            head_sha = (run_info or {}).get("head_sha") or ""
+            record = DeployRecord(
+                action="deploy",
+                trigger="manual",
+                workflow_run_id=run_id,
+                image_repo=self._image_repo(row) if row.github_owner else None,
+                image_tag=_tag_from_sha(head_sha),
+                branch=ref,
+                commit_sha=head_sha or None,
+                commit_title=((run_info or {}).get("display_title") or "")[:255] or None,
+                note=(payload.note or "")[:255],
+                status=_run_status(run_info) if run_info else "pending",
+                operator_id=actor.id,
+                operator_username=actor.username,
+                started_at=_parse_gh_time((run_info or {}).get("created_at")),
+            )
+            self.session.add(record)
+            changed = True
+        if changed:
             await commit_or_conflict(self.session, "更新运维运行记录失败，请稍后重试")
         logger.info("用户 %s 触发工作流 %s ref=%s", actor.username, payload.workflow, ref)
         return PipelineTriggerOut(message=message, run_id=run_id, html_url=html_url)
@@ -332,6 +402,173 @@ class OpsService:
             "用户 %s 重跑运行 %s failed_only=%s", actor.username, run_id, payload.failed_only
         )
         return "已提交重跑请求"
+
+    # ---------- 部署历史与回滚 ----------
+    async def _sync_deployments(self, row: OpsConfig) -> None:
+        """从 GitHub 同步运行状态并导入 main 推送/手动部署记录；失败不阻断历史查询。"""
+        if not (row.github_owner and row.github_repo and row.github_token_enc):
+            return
+        try:
+            client = self._github_client(row)
+            data = await client.list_runs(per_page=50)
+        except AppError as exc:
+            logger.info("跳过部署历史同步：%s", exc.message)
+            return
+
+        existing = await self.deploys.list_with_run_ids()
+        by_run: dict[int, DeployRecord] = {
+            item.workflow_run_id: item for item in existing if item.workflow_run_id is not None
+        }
+        changed = False
+        dispatch_checks = 0
+        default_branch = row.github_branch or "main"
+        repo = self._image_repo(row)
+
+        for run in data["items"]:
+            run_id = run.get("id")
+            if not run_id:
+                continue
+            record = by_run.get(run_id)
+            if record is not None:
+                new_status = _run_status(run)
+                if record.status != new_status:
+                    record.status = new_status
+                    changed = True
+                started = _parse_gh_time(run.get("created_at"))
+                if started and record.started_at is None:
+                    record.started_at = started
+                    changed = True
+                if new_status in ("success", "failed", "cancelled"):
+                    finished = _parse_gh_time(run.get("updated_at"))
+                    if finished and record.finished_at != finished:
+                        record.finished_at = finished
+                        changed = True
+                title = (run.get("display_title") or "")[:255]
+                if title and not record.commit_title:
+                    record.commit_title = title
+                    changed = True
+                continue
+
+            path = run.get("workflow_path") or ""
+            if not (path.endswith("/ci-cd.yml") or path == "ci-cd.yml"):
+                continue
+            if run.get("head_branch") != default_branch:
+                continue
+            status = _run_status(run)
+            if status != "success":
+                continue
+            event = run.get("event")
+            if event == "push":
+                trigger = "push"
+            elif event == "workflow_dispatch":
+                # 只检查最近少量通过 GitHub 页面手动触发的运行，确认部署作业成功
+                if dispatch_checks >= 5:
+                    continue
+                dispatch_checks += 1
+                try:
+                    jobs = await client.get_run_jobs(run_id)
+                except AppError:
+                    continue
+                deployed = any(
+                    (job.get("name") or "").startswith("部署到生产服务器")
+                    and job.get("conclusion") == "success"
+                    for job in jobs
+                )
+                if not deployed:
+                    continue
+                trigger = "manual"
+            else:
+                continue
+
+            head_sha = run.get("head_sha") or ""
+            created = _parse_gh_time(run.get("created_at"))
+            record = DeployRecord(
+                action="deploy",
+                trigger=trigger,
+                workflow_run_id=run_id,
+                image_repo=repo,
+                image_tag=_tag_from_sha(head_sha),
+                branch=default_branch,
+                commit_sha=head_sha or None,
+                commit_title=(run.get("display_title") or "")[:255] or None,
+                note="",
+                status="success",
+                operator_username=run.get("actor"),
+                started_at=created,
+                finished_at=_parse_gh_time(run.get("updated_at")) or created,
+            )
+            if created is not None:
+                record.created_at = created
+            self.session.add(record)
+            by_run[run_id] = record
+            changed = True
+
+        if changed:
+            await commit_or_conflict(self.session, "同步部署历史失败，请稍后重试")
+
+    async def list_deployments(self, *, page: int, page_size: int) -> DeployHistoryPage:
+        row = await self._get_row()
+        if row is not None:
+            await self._sync_deployments(row)
+        items, total = await self.deploys.list_page(page=page, page_size=page_size)
+        return DeployHistoryPage(
+            total=total,
+            items=[DeployRecordOut.model_validate(item) for item in items],
+        )
+
+    async def rollback(
+        self, record_id: int, payload: RollbackRequest, actor: User
+    ) -> DeployRecordOut:
+        row = await self._require_row()
+        record = await self.deploys.get_by_id(record_id)
+        if record is None:
+            raise AppError(ErrorCode.NOT_FOUND, "部署记录不存在", status_code=404)
+        if record.status != "success":
+            raise _bad_request("只有成功完成的部署可以回滚")
+        image_tag = record.image_tag or ""
+        if not _IMAGE_TAG_PATTERN.fullmatch(image_tag):
+            raise _bad_request("该部署记录缺少可回滚的镜像版本")
+        client = self._github_client(row)
+        ref = row.github_branch or "main"
+
+        await client.dispatch_workflow("deploy-image", ref=ref, inputs={"image_tag": image_tag})
+        run_id: int | None = None
+        try:
+            latest = await client.list_runs(workflow_key="deploy-image", branch=ref, per_page=5)
+            candidates = [
+                item for item in latest["items"] if item.get("event") == "workflow_dispatch"
+            ]
+            if candidates:
+                run_id = candidates[0]["id"]
+        except AppError:
+            pass
+
+        note = (payload.note or "").strip() or f"回滚至 {image_tag}"
+        new_record = DeployRecord(
+            action="rollback",
+            trigger="manual",
+            workflow_run_id=run_id,
+            image_repo=self._image_repo(row),
+            image_tag=image_tag,
+            branch=ref,
+            commit_sha=record.commit_sha,
+            commit_title=record.commit_title,
+            note=note[:255],
+            status="pending",
+            operator_id=actor.id,
+            operator_username=actor.username,
+            source_record_id=record.id,
+        )
+        self.session.add(new_record)
+        await commit_or_conflict(self.session, "创建回滚记录失败，请稍后重试")
+        logger.info(
+            "用户 %s 触发回滚：记录 %s，目标镜像 %s",
+            actor.username,
+            record_id,
+            image_tag,
+        )
+        fresh = await self.deploys.get_by_id(new_record.id)
+        return DeployRecordOut.model_validate(fresh or new_record)
 
     # ---------- Secrets 同步 ----------
     def _secret_values(self, row: OpsConfig) -> dict[str, str]:

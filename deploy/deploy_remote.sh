@@ -26,18 +26,40 @@ done
 # 1. 发布前端静态文件（构建产物由 CI 上传为 frontend-dist.tar.gz）
 FRONTEND_ARCHIVE="${FRONTEND_ARCHIVE:-$DEPLOY_DIR/frontend-dist.tar.gz}"
 WEB_ROOT="${WEB_ROOT:-/var/www/fastapi-admin}"
-if [[ -f "$FRONTEND_ARCHIVE" ]]; then
+RELEASES_DIR="$DEPLOY_DIR/releases"
+IMAGE_TAG="${API_IMAGE##*:}"
+SAFE_TAG="$(printf '%s' "$IMAGE_TAG" | tr -c 'A-Za-z0-9._-' '_')"
+
+publish_frontend() {
+  local archive="$1"
   rm -rf "${WEB_ROOT}.new" "${WEB_ROOT}.old"
   mkdir -p "${WEB_ROOT}.new"
-  tar -xzf "$FRONTEND_ARCHIVE" -C "${WEB_ROOT}.new"
+  tar -xzf "$archive" -C "${WEB_ROOT}.new"
   if [[ -d "$WEB_ROOT" ]]; then
     mv "$WEB_ROOT" "${WEB_ROOT}.old"
   fi
   mv "${WEB_ROOT}.new" "$WEB_ROOT"
   rm -rf "${WEB_ROOT}.old"
   chmod -R a+rX "$WEB_ROOT"
+}
+
+mkdir -p "$RELEASES_DIR"
+if [[ -f "$FRONTEND_ARCHIVE" ]]; then
+  # 保存本次版本的静态快照供后续回滚（最多保留最近 10 份）
+  cp -f "$FRONTEND_ARCHIVE" "$RELEASES_DIR/frontend-${SAFE_TAG}.tar.gz"
+  ls -1t "$RELEASES_DIR"/frontend-*.tar.gz 2>/dev/null | tail -n +11 | xargs -r rm -f
+  publish_frontend "$FRONTEND_ARCHIVE"
   rm -f "$FRONTEND_ARCHIVE"
-  echo "前端静态文件已发布到 ${WEB_ROOT}"
+  echo "前端静态文件已发布到 ${WEB_ROOT}（快照：frontend-${SAFE_TAG}.tar.gz）"
+elif [[ -n "${ROLLBACK_FRONTEND_TAG:-}" ]]; then
+  SAFE_ROLLBACK_TAG="$(printf '%s' "$ROLLBACK_FRONTEND_TAG" | tr -c 'A-Za-z0-9._-' '_')"
+  SNAPSHOT="$RELEASES_DIR/frontend-${SAFE_ROLLBACK_TAG}.tar.gz"
+  if [[ -f "$SNAPSHOT" ]]; then
+    publish_frontend "$SNAPSHOT"
+    echo "已恢复前端快照：frontend-${SAFE_ROLLBACK_TAG}.tar.gz"
+  else
+    echo "警告：未找到版本 ${ROLLBACK_FRONTEND_TAG} 的前端快照，保持当前前端静态文件" >&2
+  fi
 else
   echo "未找到前端构建包 ${FRONTEND_ARCHIVE}，跳过前端发布"
 fi
@@ -60,8 +82,12 @@ fi
 export API_IMAGE
 docker compose --env-file .env.production pull api worker
 docker logout ghcr.io >/dev/null 2>&1 || true
-docker compose --env-file .env.production run --rm api alembic upgrade head
-docker compose --env-file .env.production run --rm api python scripts/seed.py
+if [[ "${SKIP_MIGRATIONS:-false}" == "true" ]]; then
+  echo "SKIP_MIGRATIONS=true，跳过数据库迁移与 seed（回滚仅切换镜像，保持当前数据库结构与数据）"
+else
+  docker compose --env-file .env.production run --rm api alembic upgrade head
+  docker compose --env-file .env.production run --rm api python scripts/seed.py
+fi
 docker compose --env-file .env.production up -d api worker
 
 # 4. 健康检查

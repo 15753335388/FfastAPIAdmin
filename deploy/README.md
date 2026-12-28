@@ -227,6 +227,13 @@ docker compose --env-file .env.production exec -T mysql \
   - 服务器地址、端口、用户或密码变化时：在界面修改并「保存配置」→「同步到 GitHub Secrets」→「测试服务器连接」→「立即部署」即可，无需手工改多条配置。
 - 所有修改/同步/触发操作记录到操作日志（摘要自动脱敏 `password/token/secret/private_key/ssh_key`）；未配置 `OPS_SECRET_KEY` 时拒绝保存敏感字段。
 
+### 部署历史与回滚
+
+- 「运维发布 → 部署历史」展示 `sys_deploy_record` 记录：手动触发的部署/回滚、从 GitHub 同步的 `main` 分支 push 成功部署（`image_tag=sha-<head_sha 前 12 位>`）以及通过 GitHub 页面手动触发且部署作业成功的运行；页面刷新时后端会调用 GitHub API 更新未完成记录的状态。
+- 回滚操作会触发 `.github/workflows/deploy-image.yml`（输入目标 `image_tag`）：通过 SSH 拉取指定历史镜像并重启 api/worker；**跳过数据库迁移与 seed，不会降级或恢复数据库结构**，执行前需确认旧版本代码兼容当前数据库。
+- 前端静态快照：正常部署时 `deploy_remote.sh` 会把本次前端构建包保存为服务器 `/opt/fastapi-admin/deploy/releases/frontend-<tag>.tar.gz`（最多保留最近 10 份）；回滚时若存在同 tag 快照则原子恢复前端静态文件，否则保留当前前端并输出警告。该功能上线前发布的历史部署没有前端快照，仅能回滚后端镜像。
+- 回滚记录与原部署关联（`source_record_id`），状态同样随 GitHub 运行同步更新；回滚与部署共用 `deploy-production` 并发组，串行执行。
+
 ## 安全与回滚
 
 - 不要执行 `docker compose down -v`，`-v` 会删除 MySQL、RabbitMQ 等数据卷。

@@ -180,6 +180,8 @@ backend/
 | GET | `/ops/pipeline/runs`、`/ops/pipeline/runs/{id}` | GitHub Actions 运行列表/详情（jobs & steps） | `ops:read` |
 | POST | `/ops/pipeline/runs` | 触发白名单工作流（`ci-cd` 可选 deploy；`ops` 指定 test-connection/apply-env） | `ops:run` |
 | POST | `/ops/pipeline/runs/{id}/rerun` | 重跑失败作业或整个运行 | `ops:run` |
+| GET | `/ops/deployments` | 部署历史（同步 GitHub push/手动部署记录、分页） | `ops:read` |
+| POST | `/ops/deployments/{id}/rollback` | 触发 `deploy-image.yml` 回滚到指定部署镜像（不降级数据库） | `ops:run` |
 
 分页参数：`page`（默认 1）、`page_size`（默认 20，最大 100）；分页数据为 `{items, total, page, page_size}`。错误响应同样包含 `code`、`message`、`data`、`request_id`，并保留正确的 HTTP 状态码。
 

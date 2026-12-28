@@ -102,6 +102,8 @@ class GitHubClient:
     def workflow_file(self, workflow_key: str) -> str:
         if workflow_key == "ops":
             return "ops.yml"
+        if workflow_key == "deploy-image":
+            return "deploy-image.yml"
         return self.config.workflow or "ci-cd.yml"
 
     async def list_runs(
@@ -118,7 +120,7 @@ class GitHubClient:
             params["branch"] = branch
         if status:
             params["status"] = status
-        if workflow_key in ("ci-cd", "ops"):
+        if workflow_key in ("ci-cd", "ops", "deploy-image"):
             file = self.workflow_file(workflow_key)
             url = f"{self.repo_path}/actions/workflows/{quote(file, safe='')}/runs"
         else:
