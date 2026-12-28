@@ -174,6 +174,22 @@ _BUILTIN_MENUS = (
         "permission_code": None,
         "sort": 10,
     },
+    {
+        "path": "/notifications",
+        "name": "消息通知",
+        "component": "notifications/NotificationsView",
+        "icon": "Bell",
+        "permission_code": None,
+        "sort": 11,
+    },
+    {
+        "path": "/tasks",
+        "name": "任务管理",
+        "component": "tasks/TasksView",
+        "icon": "Tickets",
+        "permission_code": "task:list",
+        "sort": 12,
+    },
 )
 
 

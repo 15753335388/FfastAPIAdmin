@@ -4,12 +4,13 @@ import hashlib
 from datetime import timedelta
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import update
 
+from app.core.redis import get_redis, redis_key
 from app.db.session import SessionLocal
 from app.models.auth import Captcha
-from app.models.log import LoginLog
 from app.models.user import User
+from app.services.login_guard import record_login_failure
 from app.utils.time import utcnow
 from tests.helpers import DEFAULT_PASSWORD, auth_headers, create_test_user, login
 
@@ -296,26 +297,13 @@ async def test_captcha_endpoint_and_rate_limit(client):
     data = response.json()["data"]
     assert data["captcha_id"] and data["expires_in"] > 0
     assert data["image"].startswith("data:image/svg+xml;base64,")
-    async with SessionLocal() as session:
-        record = (
-            await session.execute(select(Captcha).where(Captcha.id == data["captcha_id"]))
-        ).scalar_one_or_none()
-        assert record is not None
+    redis_client = get_redis()
+    assert redis_client is not None
+    assert await redis_client.get(redis_key("auth", "captcha", data["captcha_id"])) is not None
 
-    # 窗口内失败次数达到限流阈值
-    async with SessionLocal() as session:
-        session.add_all(
-            LoginLog(
-                username="rate_limited",
-                success=False,
-                reason="密码错误",
-                ip="10.9.9.9",
-                user_agent="test",
-                request_id=f"rate-{index}",
-            )
-            for index in range(30)
-        )
-        await session.commit()
+    # 窗口内失败次数达到限流阈值（Redis 计数器）
+    for _ in range(30):
+        await record_login_failure("rate_limited", "10.9.9.9")
     limited = await client.post(
         "/api/v1/auth/login",
         json={"username": "rate_limited", "password": DEFAULT_PASSWORD},

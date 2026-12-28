@@ -26,6 +26,13 @@ class DepartmentRepository(BaseRepository[Department]):
         )
         return list((await self.session.execute(stmt)).scalars().all())
 
+    async def list_by_codes(self, codes: list[str]) -> list[Department]:
+        """按部门编码批量读取部门，供导入等按编码引用的场景使用。"""
+        if not codes:
+            return []
+        stmt = select(Department).where(Department.code.in_(codes)).order_by(Department.id)
+        return list((await self.session.execute(stmt)).scalars().all())
+
     async def code_exists(self, code: str, *, exclude_id: int | None = None) -> bool:
         stmt = select(func.count(Department.id)).where(Department.code == code)
         if exclude_id is not None:

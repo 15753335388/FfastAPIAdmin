@@ -5,8 +5,10 @@ from app.models.dict import DictItem, DictType
 from app.models.file import FileRecord
 from app.models.log import LoginLog, OperationLog
 from app.models.menu import Menu
+from app.models.notification import Notification
 from app.models.permission import Permission
 from app.models.role import Role, sys_role_permissions
+from app.models.task import Task
 from app.models.user import User, sys_user_roles
 
 __all__ = [
@@ -17,10 +19,12 @@ __all__ = [
     "FileRecord",
     "LoginLog",
     "Menu",
+    "Notification",
     "OperationLog",
     "Permission",
     "Role",
     "SystemConfig",
+    "Task",
     "TokenBlacklist",
     "User",
     "sys_role_permissions",

@@ -4,6 +4,8 @@
 对 `permission_codes` 的访问需求，避免异步场景下的隐式懒加载。
 """
 
+from __future__ import annotations
+
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import selectinload
 
@@ -37,16 +39,14 @@ class UserRepository(BaseRepository[User]):
         stmt = select(User).where(User.username == username)
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
-    async def list(
+    def _filter_conditions(
         self,
         *,
-        page: int,
-        page_size: int,
-        keyword: str | None = None,
-        is_active: bool | None = None,
-        scope_filter: DataScopeFilter | None = None,
-    ) -> tuple[list[User], int]:
-        """分页查询用户；keyword 同时匹配用户名和昵称，返回 (当前页数据, 总数)。"""
+        keyword: str | None,
+        is_active: bool | None,
+        scope_filter: DataScopeFilter | None,
+    ) -> list:
+        """列表与导出共用的筛选条件：数据范围 + 关键字 + 启用状态。"""
         conditions = user_scope_conditions(scope_filter)
         if keyword:
             # autoescape 让用户输入的 % 和 _ 按字面量匹配，而不是作为 LIKE 通配符
@@ -58,6 +58,21 @@ class UserRepository(BaseRepository[User]):
             )
         if is_active is not None:
             conditions.append(User.is_active.is_(is_active))
+        return conditions
+
+    async def list(
+        self,
+        *,
+        page: int,
+        page_size: int,
+        keyword: str | None = None,
+        is_active: bool | None = None,
+        scope_filter: DataScopeFilter | None = None,
+    ) -> tuple[list[User], int]:
+        """分页查询用户；keyword 同时匹配用户名和昵称，返回 (当前页数据, 总数)。"""
+        conditions = self._filter_conditions(
+            keyword=keyword, is_active=is_active, scope_filter=scope_filter
+        )
 
         total_stmt = select(func.count(User.id)).where(*conditions)
         total = (await self.session.execute(total_stmt)).scalar_one()
@@ -72,6 +87,53 @@ class UserRepository(BaseRepository[User]):
         )
         items = list((await self.session.execute(stmt)).scalars().all())
         return items, total
+
+    async def list_for_export(
+        self,
+        *,
+        keyword: str | None = None,
+        is_active: bool | None = None,
+        scope_filter: DataScopeFilter | None = None,
+        limit: int,
+    ) -> list[User]:
+        """按筛选条件与数据范围取导出用户，最多返回 limit 条（多取 1 条用于判定溢出）。"""
+        conditions = self._filter_conditions(
+            keyword=keyword, is_active=is_active, scope_filter=scope_filter
+        )
+        stmt = (
+            select(User)
+            .where(*conditions)
+            .options(*_USER_LOAD_OPTIONS)
+            .order_by(User.id)
+            .limit(limit)
+        )
+        return list((await self.session.execute(stmt)).scalars().all())
+
+    async def list_by_ids(self, user_ids: list[int]) -> list[User]:
+        """按 ID 批量读取用户基础信息（不加载角色/权限），供发送通知等场景使用。"""
+        if not user_ids:
+            return []
+        stmt = select(User).where(User.id.in_(user_ids)).order_by(User.id)
+        return list((await self.session.execute(stmt)).scalars().all())
+
+    async def list_active_recipients(self) -> list[User]:
+        """全部启用用户的基础信息，供发送通知/邮件使用。"""
+        stmt = select(User).where(User.is_active.is_(True)).order_by(User.id)
+        return list((await self.session.execute(stmt)).scalars().all())
+
+    async def existing_usernames(self, usernames: list[str]) -> set[str]:
+        """批量查询已存在的用户名，供导入时一次性校验避免逐行查询。"""
+        if not usernames:
+            return set()
+        stmt = select(User.username).where(User.username.in_(usernames))
+        return set((await self.session.execute(stmt)).scalars().all())
+
+    async def existing_emails(self, emails: list[str]) -> set[str]:
+        """批量查询已存在的邮箱，供导入时一次性校验避免逐行查询。"""
+        if not emails:
+            return set()
+        stmt = select(User.email).where(User.email.in_(emails))
+        return set((await self.session.execute(stmt)).scalars().all())
 
     async def username_exists(self, username: str, *, exclude_id: int | None = None) -> bool:
         stmt = select(func.count(User.id)).where(User.username == username)

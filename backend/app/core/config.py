@@ -84,6 +84,39 @@ class Settings(BaseSettings):
         default_factory=lambda: list(_DEFAULT_INLINE_EXTENSIONS)
     )
 
+    # 导入导出：单次导入数据行数与单次导出行数上限，防止大表或超大文件拖垮进程
+    import_max_rows: int = Field(default=1000, ge=1, le=100000)
+    export_max_rows: int = Field(default=10000, ge=1, le=100000)
+
+    # 异步任务（Celery + RabbitMQ）；本地无 RabbitMQ 时可开启 eager 内联执行
+    celery_broker_url: SecretStr = SecretStr("amqp://guest:guest@127.0.0.1:5672//")
+    celery_task_always_eager: bool = False
+    celery_task_max_attempts: int = Field(default=3, ge=1, le=10)
+    celery_task_time_limit: int = Field(default=300, ge=10, le=3600)
+    celery_task_retry_base_seconds: int = Field(default=10, ge=0, le=600)
+
+    # 邮件发送：console 只记录日志便于本地/测试，smtp 走真实邮件服务器
+    email_backend: Literal["console", "smtp"] = "console"
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from: str = ""
+    smtp_from_name: str = "FastAPI Admin"
+    smtp_use_tls: bool = False
+    smtp_start_tls: bool = True
+    smtp_timeout: int = Field(default=15, ge=1, le=120)
+
+    # Redis 缓存与分布式支撑；未配置或不可用时自动降级回退 MySQL/无缓存
+    redis_url: SecretStr | None = None
+    redis_key_prefix: str = "fastapi_admin:"
+    redis_socket_timeout: float = Field(default=1.5, gt=0, le=30)
+    redis_max_connections: int = Field(default=50, ge=1, le=1000)
+    config_cache_ttl_seconds: int = Field(default=300, ge=0, le=86400)
+    dict_cache_ttl_seconds: int = Field(default=300, ge=0, le=86400)
+    auth_blacklist_negative_cache_seconds: int = Field(default=5, ge=0, le=3600)
+    cache_double_delete_delay_seconds: float = Field(default=0.5, ge=0, le=10)
+
     cors_origins: list[str] = []
     log_level: str = "INFO"
 
@@ -134,12 +167,42 @@ class Settings(BaseSettings):
                 raise ValueError("生产环境不允许开启 DEBUG")
             if "*" in self.cors_origins:
                 raise ValueError("生产环境 CORS_ORIGINS 不能使用通配符 *")
+            broker = self.celery_broker_url.get_secret_value()
+            if "guest:guest@" in broker:
+                raise ValueError("生产环境 CELERY_BROKER_URL 不能使用默认 guest 账号")
+
+        if self.email_backend == "smtp" and (
+            not self.smtp_host.strip() or not self.smtp_from.strip()
+        ):
+            raise ValueError("EMAIL_BACKEND=smtp 时必须配置 SMTP_HOST 与 SMTP_FROM")
+        if self.smtp_use_tls and self.smtp_start_tls:
+            raise ValueError("SMTP_USE_TLS 与 SMTP_START_TLS 不能同时开启")
         return self
 
     @property
     def database_url_value(self) -> str:
         """返回可供 SQLAlchemy 使用的明文连接串。"""
         return self.database_url.get_secret_value()
+
+    @property
+    def celery_broker_url_value(self) -> str:
+        """返回供 Celery 使用的 broker 连接串。"""
+        return self.celery_broker_url.get_secret_value()
+
+    @property
+    def smtp_password_value(self) -> str | None:
+        """返回 SMTP 密码明文；未配置时为 None。"""
+        if self.smtp_password is None:
+            return None
+        return self.smtp_password.get_secret_value()
+
+    @property
+    def redis_url_value(self) -> str | None:
+        """返回 Redis 连接串；未配置或为空时返回 None（关闭 Redis 增强）。"""
+        if self.redis_url is None:
+            return None
+        value = self.redis_url.get_secret_value().strip()
+        return value or None
 
     @property
     def test_database_url(self) -> str:

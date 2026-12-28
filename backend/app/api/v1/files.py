@@ -6,7 +6,6 @@ JSON 信封，异常仍由全局处理器转换为统一错误信封。
 
 from datetime import datetime
 from typing import Annotated
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -16,6 +15,7 @@ from app.api.responses import success
 from app.core.permissions import Perm
 from app.schemas.common import ApiResponse, PageResult
 from app.schemas.file import FileOut, UploadOptionsOut
+from app.utils.download import content_disposition
 
 router = APIRouter(prefix="/files", tags=["文件管理"])
 
@@ -23,12 +23,6 @@ _DOWNLOAD_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, no-store",
 }
-
-
-def _content_disposition(filename: str, disposition: str) -> str:
-    """生成兼容 ASCII 与非 ASCII 文件名的 Content-Disposition 头。"""
-    fallback = filename.encode("ascii", "ignore").decode().replace('"', "").strip() or "file"
-    return f"{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename)}"
 
 
 @router.post(
@@ -131,7 +125,7 @@ async def download_file(
             headers=dict(_DOWNLOAD_HEADERS),
         )
     headers = dict(_DOWNLOAD_HEADERS)
-    headers["Content-Disposition"] = _content_disposition(record.original_name, disposition)
+    headers["Content-Disposition"] = content_disposition(record.original_name, disposition)
     return StreamingResponse(
         service.iter_content(record),
         media_type=record.content_type,

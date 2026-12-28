@@ -48,3 +48,20 @@ export interface UserUpdatePayload {
 export interface ResetPasswordPayload {
   new_password: string
 }
+
+export interface UserExportQuery {
+  keyword?: string
+  is_active?: boolean
+}
+
+export interface UserImportError {
+  row: number
+  field: string | null
+  message: string
+}
+
+export interface UserImportResult {
+  total_rows: number
+  created: number
+  errors: UserImportError[]
+}

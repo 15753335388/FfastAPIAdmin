@@ -24,7 +24,9 @@ from app.services.dict import DictService
 from app.services.file import FileService
 from app.services.log import LogService
 from app.services.menu import MenuService
+from app.services.notification import NotificationService
 from app.services.role import RoleService
+from app.services.task import TaskService
 from app.services.user import UserService
 from app.storage.base import StorageBackend
 from app.storage.factory import build_storage_backend
@@ -181,6 +183,14 @@ def get_menu_service(db: DbSession) -> MenuService:
     return MenuService(db)
 
 
+def get_task_service(db: DbSession) -> TaskService:
+    return TaskService(db)
+
+
+def get_notification_service(db: DbSession) -> NotificationService:
+    return NotificationService(db)
+
+
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 RoleServiceDep = Annotated[RoleService, Depends(get_role_service)]
@@ -191,3 +201,5 @@ ConfigServiceDep = Annotated[ConfigService, Depends(get_config_service)]
 DictServiceDep = Annotated[DictService, Depends(get_dict_service)]
 DepartmentServiceDep = Annotated[DepartmentService, Depends(get_department_service)]
 MenuServiceDep = Annotated[MenuService, Depends(get_menu_service)]
+TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
+NotificationServiceDep = Annotated[NotificationService, Depends(get_notification_service)]

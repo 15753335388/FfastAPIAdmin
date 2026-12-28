@@ -16,6 +16,7 @@ python scripts/create_database.py     # 幂等创建开发库 fask_admin 与测�
 alembic upgrade head                  # 建表/升级（启动不会自动建表）
 python scripts/seed.py                # 幂等写入权限、内置角色、首个超级管理员
 uvicorn app.main:app --reload         # 开发服务（:8000，Swagger /docs）
+python -m celery -A app.worker.celery_app:celery_app worker --loglevel=INFO --pool=solo  # Celery worker（需本机 RabbitMQ；Windows 用 --pool=solo；无 RabbitMQ 可设 CELERY_TASK_ALWAYS_EAGER=true）
 
 pytest                                # 集成测试，连接独立 fask_admin_test 库
 pytest tests/test_user_flow.py::test_name      # 单个用例
@@ -52,7 +53,7 @@ pnpm build                            # vue-tsc -b && vite build -> dist/
 - **响应与异常**：统一信封 `{code, message, data, request_id}`（成功 `code=0`，错误码登记在 `core/exceptions.py` 的 `ErrorCode`）；`RequestContextMiddleware` 透传/生成 `X-Request-ID` 并写入日志 ContextVar。分页 `{items, total, page, page_size}`，`page_size` 上限 100。
 - **时间**：数据库 `DATETIME` 存 UTC 朴素时间，用 `utils/time.py::utcnow()` 生成，不在业务代码混用本地时间。
 - **新增模块顺序**：model → `alembic revision --autogenerate` → schema → repository → service → `api/v1` 路由 → `api/v1/__init__.py` 注册 → 测试；新增权限项需在 `core/permissions.py` 登记并重跑 `scripts/seed.py`。
-- **生产安全校验**：`APP_ENV=production` 时 `validate_security_settings` 拒绝 `DEBUG=true`、CORS `*` 和示例 `JWT_SECRET_KEY`。
+- **生产安全校验**：`APP_ENV=production` 时 `validate_security_settings` 拒绝 `DEBUG=true`、CORS `*`、示例 `JWT_SECRET_KEY` 与默认 guest broker；Redis 不可用时自动降级回退 MySQL/跳过缓存/无锁（`REDIS_URL` 留空即关闭 Redis 增强）。
 
 ## 前端架构要点
 
@@ -62,6 +63,10 @@ pnpm build                            # vue-tsc -b && vite build -> dist/
 - **时间展示**：后端返回不带时区的 UTC ISO 字符串，`src/utils/datetime.ts` 补 `Z` 后按本地时区格式化。
 - **类型与后端对齐**：`src/types/` 与后端 schemas 对应；改动响应字段时同步修改两端。
 - **构建部署**：路由为 history 模式，Nginx 需回退到 `index.html` 并把 `/api` 反代到后端；生产配置与密钥只放在服务器 `deploy/.env.production`，不提交任何 `.env`。
+
+## CI/CD
+
+`.github/workflows/ci-cd.yml`（GitHub Actions）：后端测试与检查使用 MySQL 8.4 + Redis 7 service、前端 Node 22 + pnpm 10；push `main` / 手动 `deploy` 时推送 GHCR 镜像并通过 SSH 执行 `deploy/deploy_remote.sh` 部署 api/worker。修改 workflow 或部署脚本后需保证与本地等价命令一致：后端 `ruff check . && ruff format --check . && alembic check && pytest -q`，前端 `pnpm type-check && pnpm lint && pnpm format:check && pnpm test && pnpm build`。
 
 ## 仓库约定
 

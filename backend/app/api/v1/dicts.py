@@ -56,7 +56,7 @@ async def get_dict_items_by_code(
     service: DictServiceDep,
 ) -> ApiResponse[list[DictItemOut]]:
     items = await service.get_items_by_code(code)
-    return success([DictItemOut.model_validate(item) for item in items], request)
+    return success(items, request)
 
 
 @router.get("/{type_id}", response_model=ApiResponse[DictTypeOut], summary="字典类型详情")

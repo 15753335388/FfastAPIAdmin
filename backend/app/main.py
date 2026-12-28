@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
+from app.core.redis import close_redis
 from app.db.session import engine
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await close_redis()
         await engine.dispose()
         logger.info("数据库连接池已关闭")
 

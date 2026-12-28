@@ -140,3 +140,19 @@ class UserOut(BaseModel):
     )
     created_at: datetime
     updated_at: datetime
+
+
+class UserImportError(BaseModel):
+    """导入校验失败的单元格定位与原因；row 为 Excel 中的实际行号。"""
+
+    row: int
+    field: str | None = None
+    message: str
+
+
+class UserImportResult(BaseModel):
+    """批量导入结果；errors 非空时 created 必为 0（全有或全无）。"""
+
+    total_rows: int
+    created: int
+    errors: list[UserImportError] = Field(default_factory=list)

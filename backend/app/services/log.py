@@ -13,6 +13,7 @@ from app.core.logging import client_ip_var, request_id_var, user_agent_var
 from app.db.session import SessionLocal
 from app.models.log import LoginLog
 from app.repositories.log import LogRepository
+from app.services.login_guard import record_login_failure
 from app.utils.masking import sanitize_text
 from app.utils.time import to_naive_utc
 
@@ -43,6 +44,13 @@ async def record_login_log(
             await session.commit()
     except Exception:
         logger.warning("写入登录日志失败: username=%s", username, exc_info=True)
+
+    if not success:
+        # Redis 限流计数与登录日志并行记录，Redis 异常只降级忽略
+        try:
+            await record_login_failure(username, client_ip_var.get())
+        except Exception:  # noqa: BLE001 - 限流计数失败不能影响登录流程
+            logger.debug("记录登录失败计数异常（已忽略）", exc_info=True)
 
 
 class LogService:

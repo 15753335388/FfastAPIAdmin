@@ -21,6 +21,7 @@ async def create_test_user(
     is_active: bool = True,
     data_scope: str = "all",
     dept_id: int | None = None,
+    email: str | None = None,
 ) -> int:
     """直接通过 ORM 造一个用户，并把指定权限码打包成角色绑定；返回用户 ID。"""
     async with SessionLocal() as session:
@@ -41,6 +42,7 @@ async def create_test_user(
             is_active=is_active,
             is_superuser=is_superuser,
             dept_id=dept_id,
+            email=email,
         )
         if permissions:
             user.roles = [

@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import * as authApi from '@/api/auth'
 import type { LoginPayload } from '@/types/auth'
 import { useMenuStore } from '@/stores/menu'
+import { useNotificationStore } from '@/stores/notification'
 import type { User } from '@/types/user'
 import { clearTokens, getAccessToken, getRefreshToken, setTokens } from '@/utils/auth-storage'
 import { hasPermission as checkPermission } from '@/utils/permission'
@@ -35,6 +36,7 @@ export const useAuthStore = defineStore('auth', () => {
     clearTokens()
     user.value = null
     useMenuStore().reset()
+    useNotificationStore().reset()
   }
 
   async function logout(): Promise<void> {

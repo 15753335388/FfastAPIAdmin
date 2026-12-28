@@ -8,3 +8,4 @@ class HealthOut(BaseModel):
 
     status: str
     database: str
+    redis: str = "disabled"

@@ -19,6 +19,11 @@ class AuthRepository:
         stmt = select(TokenBlacklist.id).where(TokenBlacklist.jti == jti).limit(1)
         return (await self.session.execute(stmt)).scalar_one_or_none() is not None
 
+    async def get_blacklist(self, jti: str) -> TokenBlacklist | None:
+        """按 jti 查询黑名单记录，返回包含到期时间的完整行供缓存回填使用。"""
+        stmt = select(TokenBlacklist).where(TokenBlacklist.jti == jti).limit(1)
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
     def add_blacklist(
         self,
         *,

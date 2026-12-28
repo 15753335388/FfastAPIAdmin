@@ -33,6 +33,10 @@ python scripts/seed.py
 
 # 5. 启动开发服务
 uvicorn app.main:app --reload
+
+# 6. 启动 Celery worker（需先启动本机 RabbitMQ 服务；Windows 必须加 --pool=solo）
+#    本机没有 RabbitMQ 时可在 .env 设置 CELERY_TASK_ALWAYS_EAGER=true 跳过
+python -m celery -A app.worker.celery_app:celery_app worker --loglevel=INFO --pool=solo
 ```
 
 - Swagger：<http://127.0.0.1:8000/docs>
@@ -40,6 +44,27 @@ uvicorn app.main:app --reload
 - PyCharm 可直接运行 `backend/main.py`（内部导出 `app.main:app`），并将解释器指向 conda `py3.11`、工作目录设为 `backend/`。
 
 首次运行前从 `.env.example` 复制并按需修改配置。数据库密码中的 `@ : / # %` 等字符需要 URL 编码；`CORS_ORIGINS` 使用 JSON 数组格式。
+
+异步任务使用 Celery + RabbitMQ（`CELERY_BROKER_URL`），任务状态保存在 MySQL `sys_task` 表；本地没有 RabbitMQ 时可设置 `CELERY_TASK_ALWAYS_EAGER=true`，任务会在 API 进程内同步执行（便于开发与测试）。邮件默认 `EMAIL_BACKEND=console` 只记录日志，真实发信改为 `smtp` 并配置 `SMTP_*`。
+
+Redis 缓存与分布式支撑：配置 `REDIS_URL`（本地默认 `redis://127.0.0.1:6379/0`，见 `.env.example`）后，令牌黑名单、图形验证码、登录限流由 Redis 承载，公开配置与字典编码读取走缓存，任务重试使用分布式锁；`REDIS_URL` 留空或 Redis 连接失败时自动降级回退 MySQL/跳过缓存/无锁运行，`GET /api/v1/health` 的 `redis` 字段返回 `ok`/`unavailable`/`disabled`。
+
+一致性约定：
+- MySQL 是黑名单、配置、字典的最终数据源；Redis 为加速层，逐出/重启后会自动回源。
+- 黑名单采用“先写 Redis 再提交 MySQL”（fail closed）：即使数据库提交失败，旧令牌也已失效；未拉黑负缓存 TTL 默认 5 秒（`AUTH_BLACKLIST_NEGATIVE_CACHE_SECONDS`），将故障窗口限制在秒级。
+- 配置与字典写操作提交后执行延迟双删（立即删除 + `CACHE_DOUBLE_DELETE_DELAY_SECONDS` 默认 0.5 秒后再次删除），缓解并发读回填旧值导致的长 TTL 脏缓存。
+- 同一部署内所有 API 实例必须使用相同的 `REDIS_URL` 配置（同时启用或同时留空），避免部分实例触发缓存失效而其他实例仍命中旧缓存。
+- 登录失败计数器允许 Redis 重启后重置（生产 Compose 已开启 AOF）；计数读取失败时回退 MySQL 登录日志统计。
+
+本机 Windows 服务方式安装的 RabbitMQ 默认只启动 AMQP 端口 5672，管理界面需启用插件后访问 <http://localhost:15672>（默认账号 `guest / guest`，仅允许本机访问）：
+
+```bat
+:: 以管理员身份执行：启用插件并重启服务（enabled_plugins 位于 %APPDATA%\RabbitMQ）
+"D:\devSoftware\RabbitMQ Server\rabbitmq_server-4.4.0\sbin\rabbitmq-plugins.bat" enable rabbitmq_management
+net stop RabbitMQ && net start RabbitMQ
+```
+
+若命令行报 `Invalid challenge reply`，说明服务（LocalSystem）与当前用户的 Erlang cookie 不一致：以管理员身份把 `C:\Users\<当前用户>\.erlang.cookie` 复制到 `C:\Windows\System32\config\systemprofile\.erlang.cookie` 并重启服务即可。
 
 ## 目录结构
 
@@ -90,6 +115,9 @@ backend/
 | POST | `/auth/change-password` | 修改当前用户密码并返回新令牌 | 登录 |
 | GET | `/auth/me` | 当前用户信息与权限码 | 登录 |
 | GET | `/users` | 用户分页列表，支持 `keyword`、`is_active` | `user:list` |
+| GET | `/users/export` | 按筛选与数据范围导出用户 Excel（`.xlsx`） | `user:export` |
+| GET | `/users/import-template` | 下载用户导入模板（含填写说明） | `user:import` |
+| POST | `/users/import` | 批量导入用户（multipart：`file`，全有或全无；失败时 `data.row_errors` 返回错误行） | `user:import` |
 | GET | `/users/{id}` | 用户详情 | `user:read` |
 | POST | `/users` | 创建用户并分配角色 | `user:create` |
 | PATCH | `/users/{id}` | 编辑资料、角色、启用状态 | `user:update` |
@@ -137,6 +165,16 @@ backend/
 | POST | `/menus` | 创建目录/菜单/按钮 | `menu:create` |
 | PATCH | `/menus/{id}` | 编辑菜单及调整上下级 | `menu:update` |
 | DELETE | `/menus/{id}` | 删除非内置且无子节点的菜单 | `menu:delete` |
+| GET | `/notifications` | 当前用户的通知分页列表（`is_read` 筛选） | 登录 |
+| GET | `/notifications/unread-count` | 当前用户未读通知数 | 登录 |
+| POST | `/notifications/read-all` | 当前用户全部通知标为已读 | 登录 |
+| POST | `/notifications/{id}/read` | 通知标为已读（仅本人） | 登录 |
+| DELETE | `/notifications/{id}` | 删除通知（仅本人） | 登录 |
+| POST | `/notifications/send` | 发送通知给全部启用用户或指定用户，可选同时发邮件 | `notification:send` |
+| POST | `/emails/send` | 向任意邮箱地址发送邮件（按收件人创建 `email.send` 任务，不创建站内通知） | `email:send` |
+| GET | `/tasks` | 异步任务分页列表（status/task_type/keyword/时间范围） | `task:list` |
+| GET | `/tasks/{id}` | 任务详情（payload/result/last_error） | `task:read` |
+| POST | `/tasks/{id}/retry` | 重试失败任务 | `task:retry` |
 
 分页参数：`page`（默认 1）、`page_size`（默认 20，最大 100）；分页数据为 `{items, total, page, page_size}`。错误响应同样包含 `code`、`message`、`data`、`request_id`，并保留正确的 HTTP 状态码。
 

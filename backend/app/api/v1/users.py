@@ -6,7 +6,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile
 
 from app.api.deps import (
     CurrentUser,
@@ -17,9 +17,29 @@ from app.api.deps import (
 from app.api.responses import success
 from app.core.permissions import Perm
 from app.schemas.common import ApiResponse, PageResult
-from app.schemas.user import UserCreate, UserOut, UserResetPassword, UserUpdate
+from app.schemas.user import (
+    UserCreate,
+    UserImportResult,
+    UserOut,
+    UserResetPassword,
+    UserUpdate,
+)
+from app.utils.download import content_disposition
+from app.utils.excel import XLSX_CONTENT_TYPE
+from app.utils.time import utcnow
 
 router = APIRouter(prefix="/users", tags=["用户管理"])
+
+_EXCEL_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, no-store",
+}
+
+
+def _excel_response(content: bytes, filename: str) -> Response:
+    """构造 xlsx 下载响应；文件名经 Content-Disposition 传递。"""
+    headers = {**_EXCEL_HEADERS, "Content-Disposition": content_disposition(filename)}
+    return Response(content=content, media_type=XLSX_CONTENT_TYPE, headers=headers)
 
 
 @router.get("", response_model=ApiResponse[PageResult[UserOut]], summary="用户列表")
@@ -46,6 +66,43 @@ async def list_users(
         page_size=pagination.page_size,
     )
     return success(page_data, request)
+
+
+@router.get("/export", summary="导出用户 Excel")
+async def export_users(
+    actor: CurrentUser,
+    service: UserServiceDep,
+    _: None = Depends(require_permissions(Perm.USER_EXPORT)),
+    keyword: Annotated[str | None, Query(max_length=100)] = None,
+    is_active: Annotated[bool | None, Query()] = None,
+) -> Response:
+    content = await service.export_users(actor=actor, keyword=keyword, is_active=is_active)
+    filename = f"users-{utcnow().strftime('%Y%m%d%H%M%S')}.xlsx"
+    return _excel_response(content, filename)
+
+
+@router.get("/import-template", summary="下载用户导入模板")
+async def download_import_template(
+    service: UserServiceDep,
+    _: None = Depends(require_permissions(Perm.USER_IMPORT)),
+) -> Response:
+    return _excel_response(service.build_import_template(), "user-import-template.xlsx")
+
+
+@router.post("/import", response_model=ApiResponse[UserImportResult], summary="批量导入用户")
+async def import_users(
+    request: Request,
+    file: Annotated[UploadFile, File(description="按模板填写的 .xlsx 文件")],
+    actor: CurrentUser,
+    service: UserServiceDep,
+    _: None = Depends(require_permissions(Perm.USER_IMPORT)),
+) -> ApiResponse[UserImportResult]:
+    result = await service.import_users(
+        content=await file.read(),
+        filename=file.filename or "",
+        actor=actor,
+    )
+    return success(result, request, message="导入成功")
 
 
 @router.get("/{user_id}", response_model=ApiResponse[UserOut], summary="用户详情")

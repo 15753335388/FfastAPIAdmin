@@ -5,11 +5,16 @@ import math
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import cache_delete_twice, cache_get_json, cache_set_json
+from app.core.config import get_settings
 from app.core.exceptions import AppError, ErrorCode
+from app.core.redis import redis_key
 from app.models.config import SystemConfig
 from app.repositories.config import ConfigRepository
 from app.schemas.config import ConfigCreate, ConfigUpdate
 from app.services.common import commit_or_conflict
+
+_PUBLIC_CACHE_KEY = redis_key("cache", "config", "public")
 
 
 class ConfigService:
@@ -82,6 +87,7 @@ class ConfigService:
         )
         await self.configs.add(config)
         await commit_or_conflict(self.session, "配置键已存在")
+        await cache_delete_twice(_PUBLIC_CACHE_KEY)
         return await self.get_config(config.id)
 
     async def update_config(self, config_id: int, payload: ConfigUpdate) -> SystemConfig:
@@ -94,6 +100,7 @@ class ConfigService:
         for field, value in data.items():
             setattr(target, field, value)
         await commit_or_conflict(self.session, "配置更新失败，请稍后重试")
+        await cache_delete_twice(_PUBLIC_CACHE_KEY)
         return await self.get_config(target.id)
 
     async def delete_config(self, config_id: int) -> None:
@@ -102,8 +109,17 @@ class ConfigService:
             raise AppError(ErrorCode.CONFLICT, "内置配置不可删除", status_code=409)
         await self.configs.delete(target)
         await commit_or_conflict(self.session, "配置删除失败，请稍后重试")
+        await cache_delete_twice(_PUBLIC_CACHE_KEY)
 
     async def public_configs(self) -> dict[str, str]:
-        """返回所有公开配置的键值映射，供登录后的前端读取。"""
+        """返回所有公开配置的键值映射，正常走 Redis 缓存，写操作后立即失效。"""
+        ttl = get_settings().config_cache_ttl_seconds
+        if ttl > 0:
+            cached = await cache_get_json(_PUBLIC_CACHE_KEY)
+            if isinstance(cached, dict):
+                return {str(key): str(value) for key, value in cached.items()}
         items = await self.configs.list_public()
-        return {item.key: item.value for item in items}
+        result = {item.key: item.value for item in items}
+        if ttl > 0:
+            await cache_set_json(_PUBLIC_CACHE_KEY, result, ttl)
+        return result

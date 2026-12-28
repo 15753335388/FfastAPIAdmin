@@ -17,6 +17,8 @@ class Perm:
     USER_DELETE = "user:delete"
     USER_RESET_PASSWORD = "user:reset_password"
     USER_FORCE_LOGOUT = "user:force_logout"
+    USER_EXPORT = "user:export"
+    USER_IMPORT = "user:import"
     ROLE_LIST = "role:list"
     ROLE_READ = "role:read"
     ROLE_CREATE = "role:create"
@@ -48,6 +50,11 @@ class Perm:
     MENU_CREATE = "menu:create"
     MENU_UPDATE = "menu:update"
     MENU_DELETE = "menu:delete"
+    TASK_LIST = "task:list"
+    TASK_READ = "task:read"
+    TASK_RETRY = "task:retry"
+    NOTIFICATION_SEND = "notification:send"
+    EMAIL_SEND = "email:send"
 
 
 @dataclass(frozen=True)
@@ -71,6 +78,8 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition(Perm.USER_DELETE, "删除用户", "删除后台用户"),
     PermissionDefinition(Perm.USER_RESET_PASSWORD, "重置密码", "重置其他用户的登录密码"),
     PermissionDefinition(Perm.USER_FORCE_LOGOUT, "强制下线", "强制指定用户的所有登录会话失效"),
+    PermissionDefinition(Perm.USER_EXPORT, "导出用户", "按当前筛选与数据范围导出用户 Excel"),
+    PermissionDefinition(Perm.USER_IMPORT, "导入用户", "下载模板并批量导入用户"),
     PermissionDefinition(Perm.ROLE_LIST, "角色列表", "查看角色列表"),
     PermissionDefinition(Perm.ROLE_READ, "角色详情", "查看角色详情"),
     PermissionDefinition(Perm.ROLE_CREATE, "创建角色", "创建角色"),
@@ -102,6 +111,13 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition(Perm.MENU_CREATE, "创建菜单", "新增目录、菜单或按钮"),
     PermissionDefinition(Perm.MENU_UPDATE, "编辑菜单", "编辑菜单及调整上下级"),
     PermissionDefinition(Perm.MENU_DELETE, "删除菜单", "删除没有子节点的非内置菜单"),
+    PermissionDefinition(Perm.TASK_LIST, "任务列表", "查看异步任务列表"),
+    PermissionDefinition(Perm.TASK_READ, "任务详情", "查看异步任务详情与执行结果"),
+    PermissionDefinition(Perm.TASK_RETRY, "重试任务", "重新派发失败的异步任务"),
+    PermissionDefinition(
+        Perm.NOTIFICATION_SEND, "发送通知", "向用户发送站内通知（可选同时发邮件）"
+    ),
+    PermissionDefinition(Perm.EMAIL_SEND, "发送邮件", "向任意邮箱地址发送邮件"),
 )
 
 PERMISSION_CODES: tuple[str, ...] = tuple(item.code for item in PERMISSION_DEFINITIONS)

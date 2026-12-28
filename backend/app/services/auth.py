@@ -6,7 +6,7 @@
 """
 
 import math
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +30,8 @@ from app.schemas.auth import ChangePasswordRequest, TokenResponse
 from app.services.captcha import CaptchaService
 from app.services.common import commit_or_conflict
 from app.services.log import record_login_log
+from app.services.login_guard import recent_failures as redis_recent_failures
+from app.services.token_blacklist import cache_blacklisted, is_blacklisted
 from app.utils.time import utcnow
 
 _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
@@ -72,10 +74,13 @@ class AuthService:
         settings = get_settings()
         now = utcnow()
         ip = client_ip_var.get()
-        since = now - timedelta(minutes=settings.login_rate_limit_window_minutes)
-        recent_failures = await self.logs.count_recent_failures(
-            username=username, ip=ip, since=since
-        )
+        recent_failures = await redis_recent_failures(username, ip)
+        if recent_failures is None:
+            # Redis 未配置或不可用时回退 MySQL 登录日志统计
+            since = now - timedelta(minutes=settings.login_rate_limit_window_minutes)
+            recent_failures = await self.logs.count_recent_failures(
+                username=username, ip=ip, since=since
+            )
 
         if recent_failures >= settings.login_rate_limit_max:
             await record_login_log(username=username, success=False, reason="登录过于频繁")
@@ -207,7 +212,7 @@ class AuthService:
                 headers=_UNAUTHORIZED_HEADERS,
             )
 
-        if await self.auth.is_blacklisted(payload.jti):
+        if await is_blacklisted(self.auth, payload.jti):
             # 重放检测：旧令牌再次出现，递增版本号让该用户所有已签发令牌失效
             user.token_version += 1
             await self.session.commit()
@@ -234,12 +239,16 @@ class AuthService:
                 headers=_UNAUTHORIZED_HEADERS,
             )
 
+        refresh_expires_at = now + timedelta(days=settings.refresh_token_expire_days)
+        # 先写 Redis 再提交 MySQL：Redis 写入成功后即使数据库提交失败，
+        # 旧 refresh 也已失效（fail closed）
+        await cache_blacklisted(payload.jti, refresh_expires_at)
         try:
             self.auth.add_blacklist(
                 jti=payload.jti,
                 token_type="refresh",
                 user_id=user.id,
-                expires_at=now + timedelta(days=settings.refresh_token_expire_days),
+                expires_at=refresh_expires_at,
                 reason="rotated",
             )
             await self.auth.delete_expired_blacklist(now)
@@ -272,13 +281,9 @@ class AuthService:
         """退出登录：注销当前 access 令牌，并尽力注销同用户的 refresh 令牌。"""
         settings = get_settings()
         now = utcnow()
-        self.auth.add_blacklist(
-            jti=payload.jti,
-            token_type="access",
-            user_id=user.id,
-            expires_at=now + timedelta(minutes=settings.access_token_expire_minutes),
-            reason="logout",
-        )
+        access_expires_at = now + timedelta(minutes=settings.access_token_expire_minutes)
+
+        refresh_to_blacklist: tuple[str, datetime] | None = None
         if refresh_token:
             try:
                 refresh_payload = decode_token(refresh_token, "refresh")
@@ -288,15 +293,31 @@ class AuthService:
                 refresh_payload is not None
                 and refresh_payload.user_id == user.id
                 and refresh_payload.ver == user.token_version
-                and not await self.auth.is_blacklisted(refresh_payload.jti)
+                and not await is_blacklisted(self.auth, refresh_payload.jti)
             ):
-                self.auth.add_blacklist(
-                    jti=refresh_payload.jti,
-                    token_type="refresh",
-                    user_id=user.id,
-                    expires_at=now + timedelta(days=settings.refresh_token_expire_days),
-                    reason="logout",
-                )
+                refresh_expires_at = now + timedelta(days=settings.refresh_token_expire_days)
+                refresh_to_blacklist = (refresh_payload.jti, refresh_expires_at)
+
+        # 先写 Redis 再提交 MySQL（fail closed）：即使数据库提交失败，令牌也已失效
+        await cache_blacklisted(payload.jti, access_expires_at)
+        if refresh_to_blacklist is not None:
+            await cache_blacklisted(*refresh_to_blacklist)
+
+        self.auth.add_blacklist(
+            jti=payload.jti,
+            token_type="access",
+            user_id=user.id,
+            expires_at=access_expires_at,
+            reason="logout",
+        )
+        if refresh_to_blacklist is not None:
+            self.auth.add_blacklist(
+                jti=refresh_to_blacklist[0],
+                token_type="refresh",
+                user_id=user.id,
+                expires_at=refresh_to_blacklist[1],
+                reason="logout",
+            )
         await self.auth.delete_expired_blacklist(now)
         await commit_or_conflict(self.session, "退出登录失败，请稍后重试")
 
@@ -328,7 +349,7 @@ class AuthService:
             )
         if not user.is_active:
             raise AppError(ErrorCode.ACCOUNT_DISABLED, "账号已停用", status_code=403)
-        if payload.ver != user.token_version or await self.auth.is_blacklisted(payload.jti):
+        if payload.ver != user.token_version or await is_blacklisted(self.auth, payload.jti):
             raise AppError(
                 ErrorCode.TOKEN_INVALID,
                 "登录凭证已失效，请重新登录",

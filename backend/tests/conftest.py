@@ -11,6 +11,10 @@ os.environ["APP_ENV"] = "test"
 os.environ["DEBUG"] = "false"
 os.environ["LOG_LEVEL"] = "WARNING"
 os.environ["DATABASE_URL"] = _TEST_DATABASE_URL
+os.environ["CELERY_TASK_ALWAYS_EAGER"] = "true"
+os.environ["EMAIL_BACKEND"] = "console"
+os.environ["REDIS_URL"] = "redis://127.0.0.1:6379/15"
+os.environ["CACHE_DOUBLE_DELETE_DELAY_SECONDS"] = "0"
 get_settings.cache_clear()
 
 import pytest  # noqa: E402
@@ -18,6 +22,7 @@ from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import delete, update  # noqa: E402
 
 from app.core.permissions import PERMISSION_DEFINITIONS  # noqa: E402
+from app.core.redis import get_redis, reset_redis  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.database_admin import ensure_database  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
@@ -29,8 +34,10 @@ from app.models.dict import DictItem, DictType  # noqa: E402
 from app.models.file import FileRecord  # noqa: E402
 from app.models.log import LoginLog, OperationLog  # noqa: E402
 from app.models.menu import Menu  # noqa: E402
+from app.models.notification import Notification  # noqa: E402
 from app.models.permission import Permission  # noqa: E402
 from app.models.role import Role, sys_role_permissions  # noqa: E402
+from app.models.task import Task  # noqa: E402
 from app.models.user import User, sys_user_roles  # noqa: E402
 
 
@@ -40,10 +47,17 @@ async def prepare_database():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
 
+    reset_redis()
+    redis_client = get_redis()
+    if redis_client is not None:
+        await redis_client.flushdb()
+
     async with SessionLocal() as session:
         await session.execute(delete(sys_user_roles))
         await session.execute(delete(sys_role_permissions))
         await session.execute(delete(FileRecord))
+        await session.execute(delete(Notification))
+        await session.execute(delete(Task))
         await session.execute(delete(OperationLog))
         await session.execute(delete(LoginLog))
         await session.execute(delete(TokenBlacklist))
@@ -69,6 +83,13 @@ async def prepare_database():
     try:
         yield
     finally:
+        client = get_redis()
+        if client is not None:
+            try:
+                await client.flushdb()
+            except Exception:  # noqa: BLE001 - 测试清理不影响结果
+                pass
+        reset_redis()
         await engine.dispose()
 
 

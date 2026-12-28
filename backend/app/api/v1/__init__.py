@@ -7,12 +7,15 @@ from app.api.v1 import (
     configs,
     departments,
     dicts,
+    emails,
     files,
     health,
     logs,
     menus,
+    notifications,
     permissions,
     roles,
+    tasks,
     users,
 )
 
@@ -28,3 +31,6 @@ router.include_router(configs.router)
 router.include_router(dicts.router)
 router.include_router(departments.router)
 router.include_router(menus.router)
+router.include_router(notifications.router)
+router.include_router(emails.router)
+router.include_router(tasks.router)
