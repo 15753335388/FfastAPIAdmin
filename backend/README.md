@@ -175,6 +175,11 @@ backend/
 | GET | `/tasks` | 异步任务分页列表（status/task_type/keyword/时间范围） | `task:list` |
 | GET | `/tasks/{id}` | 任务详情（payload/result/last_error） | `task:read` |
 | POST | `/tasks/{id}/retry` | 重试失败任务 | `task:retry` |
+| GET / PATCH | `/ops/config` | 查看脱敏运维配置 / 更新部署目标、GitHub 集成与 SMTP 配置（敏感值 write-only 加密存储） | `ops:read` / `ops:config` |
+| POST | `/ops/config/sync-secrets` | 将部署与 SMTP/CORS 白名单配置同步到固定名称的 GitHub Actions Secrets | `ops:config` |
+| GET | `/ops/pipeline/runs`、`/ops/pipeline/runs/{id}` | GitHub Actions 运行列表/详情（jobs & steps） | `ops:read` |
+| POST | `/ops/pipeline/runs` | 触发白名单工作流（`ci-cd` 可选 deploy；`ops` 指定 test-connection/apply-env） | `ops:run` |
+| POST | `/ops/pipeline/runs/{id}/rerun` | 重跑失败作业或整个运行 | `ops:run` |
 
 分页参数：`page`（默认 1）、`page_size`（默认 20，最大 100）；分页数据为 `{items, total, page, page_size}`。错误响应同样包含 `code`、`message`、`data`、`request_id`，并保留正确的 HTTP 状态码。
 

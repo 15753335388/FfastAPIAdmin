@@ -9,7 +9,7 @@ async def test_user_role_and_permission_management_flow(client):
     headers = auth_headers(admin_tokens["access_token"])
 
     permissions = (await client.get("/api/v1/permissions", headers=headers)).json()["data"]
-    assert len(permissions) == 45
+    assert len(permissions) == 48
     user_list_permission_id = next(
         item["id"] for item in permissions if item["code"] == "user:list"
     )

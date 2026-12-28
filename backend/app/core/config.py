@@ -117,6 +117,9 @@ class Settings(BaseSettings):
     auth_blacklist_negative_cache_seconds: int = Field(default=5, ge=0, le=3600)
     cache_double_delete_delay_seconds: float = Field(default=0.5, ge=0, le=10)
 
+    # 运维配置敏感字段加密密钥（Fernet key）；未配置时拒绝保存敏感配置
+    ops_secret_key: SecretStr | None = None
+
     cors_origins: list[str] = []
     log_level: str = "INFO"
 
@@ -202,6 +205,14 @@ class Settings(BaseSettings):
         if self.redis_url is None:
             return None
         value = self.redis_url.get_secret_value().strip()
+        return value or None
+
+    @property
+    def ops_secret_key_value(self) -> str | None:
+        """返回运维配置加密密钥；未配置或为空时返回 None。"""
+        if self.ops_secret_key is None:
+            return None
+        value = self.ops_secret_key.get_secret_value().strip()
         return value or None
 
     @property

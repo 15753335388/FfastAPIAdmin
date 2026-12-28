@@ -1,0 +1,71 @@
+name: Setup deploy SSH
+description: 配置部署用 SSH（密钥或密码认证），生成 ci-ssh / ci-scp 包装命令供后续步骤复用
+inputs:
+  auth_method:
+    description: 认证方式：key 或 password
+    required: false
+    default: key
+  ssh_key:
+    description: SSH 私钥（key 认证时使用）
+    required: false
+    default: ""
+  ssh_password:
+    description: SSH 密码（password 认证时使用）
+    required: false
+    default: ""
+  host:
+    description: 目标服务器地址
+    required: true
+  port:
+    description: SSH 端口
+    required: false
+    default: "22"
+runs:
+  using: composite
+  steps:
+    - name: 准备 SSH 认证与包装命令
+      shell: bash
+      env:
+        AUTH_METHOD: ${{ inputs.auth_method }}
+        SSH_KEY: ${{ inputs.ssh_key }}
+        SSH_PASSWORD: ${{ inputs.ssh_password }}
+        DEPLOY_HOST: ${{ inputs.host }}
+        DEPLOY_PORT: ${{ inputs.port }}
+      run: |
+        set -euo pipefail
+        echo "DEPLOY_AUTH_METHOD=${AUTH_METHOD}" >> "$GITHUB_ENV"
+        if [[ "${AUTH_METHOD}" == "password" ]]; then
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq sshpass
+          fi
+          # 通过 GITHUB_ENV 传递密码，避免出现在命令行参数与日志中
+          {
+            echo "SSHPASS<<EOF_SSHPASS"
+            echo "${SSH_PASSWORD}"
+            echo "EOF_SSHPASS"
+          } >> "$GITHUB_ENV"
+        else
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${DEPLOY_PORT}" -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+        fi
+        sudo tee /usr/local/bin/ci-ssh >/dev/null <<'SCRIPT'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [[ "${DEPLOY_AUTH_METHOD:-key}" == "password" ]]; then
+          exec sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$@"
+        fi
+        exec ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$@"
+        SCRIPT
+        sudo tee /usr/local/bin/ci-scp >/dev/null <<'SCRIPT'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [[ "${DEPLOY_AUTH_METHOD:-key}" == "password" ]]; then
+          exec sshpass -e scp -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$@"
+        fi
+        exec scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$@"
+        SCRIPT
+        sudo chmod +x /usr/local/bin/ci-ssh /usr/local/bin/ci-scp
+        echo "SSH 认证方式：${AUTH_METHOD}"

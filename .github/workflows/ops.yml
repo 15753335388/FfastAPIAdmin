@@ -1,0 +1,94 @@
+name: Ops
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 运维操作
+        required: true
+        type: choice
+        options:
+          - test-connection
+          - apply-env
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  ops:
+    name: 运维操作
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 检查部署 Secrets
+        id: guard
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_AUTH_METHOD: ${{ secrets.DEPLOY_AUTH_METHOD || 'key' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_PASSWORD: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [[ -z "${DEPLOY_HOST}" ]] && missing="${missing} DEPLOY_HOST"
+          [[ -z "${DEPLOY_USER}" ]] && missing="${missing} DEPLOY_USER"
+          if [[ "${DEPLOY_AUTH_METHOD}" == "password" ]]; then
+            [[ -z "${DEPLOY_SSH_PASSWORD}" ]] && missing="${missing} DEPLOY_SSH_PASSWORD"
+          else
+            [[ -z "${DEPLOY_SSH_KEY}" ]] && missing="${missing} DEPLOY_SSH_KEY"
+          fi
+          if [[ -n "${missing}" ]]; then
+            echo "::error::缺少部署 Secrets:${missing}"
+            exit 1
+          fi
+      - name: 配置部署 SSH
+        uses: ./.github/actions/setup-deploy-ssh
+        with:
+          auth_method: ${{ secrets.DEPLOY_AUTH_METHOD || 'key' }}
+          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
+          ssh_password: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+          host: ${{ secrets.DEPLOY_HOST }}
+          port: ${{ secrets.DEPLOY_PORT || '22' }}
+      - name: 执行运维操作
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          OPERATION: ${{ inputs.operation }}
+          EMAIL_BACKEND: ${{ secrets.EMAIL_BACKEND }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_FROM_NAME: ${{ secrets.SMTP_FROM_NAME }}
+          SMTP_USE_TLS: ${{ secrets.SMTP_USE_TLS }}
+          SMTP_START_TLS: ${{ secrets.SMTP_START_TLS }}
+          SMTP_TIMEOUT: ${{ secrets.SMTP_TIMEOUT }}
+          CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+        run: |
+          set -euo pipefail
+          ci-scp -P "${DEPLOY_PORT}" deploy/ops_remote.sh \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/ops_remote.sh"
+          if [[ "${OPERATION}" == "apply-env" ]]; then
+            {
+              for var in EMAIL_BACKEND SMTP_HOST SMTP_PORT SMTP_USERNAME SMTP_PASSWORD \
+                SMTP_FROM SMTP_FROM_NAME SMTP_USE_TLS SMTP_START_TLS SMTP_TIMEOUT CORS_ORIGINS; do
+                value="${!var:-}"
+                if [[ -n "${value}" ]]; then
+                  printf '%s=%s\n' "${var}" "${value}"
+                fi
+              done
+            } | ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+              "chmod +x /opt/fastapi-admin/deploy/ops_remote.sh && /opt/fastapi-admin/deploy/ops_remote.sh apply-env"
+          else
+            ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+              "chmod +x /opt/fastapi-admin/deploy/ops_remote.sh && /opt/fastapi-admin/deploy/ops_remote.sh test-connection"
+          fi

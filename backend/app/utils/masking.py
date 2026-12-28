@@ -24,6 +24,7 @@ _SENSITIVE_KEY_PARTS = (
     "api_key",
     "apikey",
     "private_key",
+    "ssh_key",
     "session",
     "otp",
 )

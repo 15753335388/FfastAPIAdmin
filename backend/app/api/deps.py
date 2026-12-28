@@ -25,6 +25,7 @@ from app.services.file import FileService
 from app.services.log import LogService
 from app.services.menu import MenuService
 from app.services.notification import NotificationService
+from app.services.ops import OpsService
 from app.services.role import RoleService
 from app.services.task import TaskService
 from app.services.user import UserService
@@ -191,6 +192,10 @@ def get_notification_service(db: DbSession) -> NotificationService:
     return NotificationService(db)
 
 
+def get_ops_service(db: DbSession) -> OpsService:
+    return OpsService(db)
+
+
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 RoleServiceDep = Annotated[RoleService, Depends(get_role_service)]
@@ -203,3 +208,4 @@ DepartmentServiceDep = Annotated[DepartmentService, Depends(get_department_servi
 MenuServiceDep = Annotated[MenuService, Depends(get_menu_service)]
 TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
 NotificationServiceDep = Annotated[NotificationService, Depends(get_notification_service)]
+OpsServiceDep = Annotated[OpsService, Depends(get_ops_service)]

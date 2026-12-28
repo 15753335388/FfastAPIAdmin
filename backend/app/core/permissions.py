@@ -55,6 +55,9 @@ class Perm:
     TASK_RETRY = "task:retry"
     NOTIFICATION_SEND = "notification:send"
     EMAIL_SEND = "email:send"
+    OPS_READ = "ops:read"
+    OPS_CONFIG = "ops:config"
+    OPS_RUN = "ops:run"
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,11 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
         Perm.NOTIFICATION_SEND, "发送通知", "向用户发送站内通知（可选同时发邮件）"
     ),
     PermissionDefinition(Perm.EMAIL_SEND, "发送邮件", "向任意邮箱地址发送邮件"),
+    PermissionDefinition(Perm.OPS_READ, "运维发布查看", "查看流水线运行与脱敏运维配置"),
+    PermissionDefinition(Perm.OPS_CONFIG, "运维配置管理", "修改运维配置并同步 GitHub Secrets"),
+    PermissionDefinition(
+        Perm.OPS_RUN, "触发流水线与运维操作", "触发 CI/CD、重跑流水线、测试连接与应用服务器配置"
+    ),
 )
 
 PERMISSION_CODES: tuple[str, ...] = tuple(item.code for item in PERMISSION_DEFINITIONS)

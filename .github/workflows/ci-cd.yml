@@ -197,11 +197,22 @@ jobs:
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_AUTH_METHOD: ${{ secrets.DEPLOY_AUTH_METHOD || 'key' }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_PASSWORD: ${{ secrets.DEPLOY_SSH_PASSWORD }}
         run: |
-          if [[ -z "${DEPLOY_HOST}" || -z "${DEPLOY_USER}" || -z "${DEPLOY_SSH_KEY}" ]]; then
+          set -euo pipefail
+          missing=""
+          [[ -z "${DEPLOY_HOST}" ]] && missing="${missing} DEPLOY_HOST"
+          [[ -z "${DEPLOY_USER}" ]] && missing="${missing} DEPLOY_USER"
+          if [[ "${DEPLOY_AUTH_METHOD}" == "password" ]]; then
+            [[ -z "${DEPLOY_SSH_PASSWORD}" ]] && missing="${missing} DEPLOY_SSH_PASSWORD"
+          else
+            [[ -z "${DEPLOY_SSH_KEY}" ]] && missing="${missing} DEPLOY_SSH_KEY"
+          fi
+          if [[ -n "${missing}" ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::未配置 DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY，跳过自动部署"
+            echo "::warning::未配置部署凭据（${missing# }），跳过自动部署"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -211,18 +222,15 @@ jobs:
         with:
           name: frontend-dist
           path: frontend-dist
-      - name: 配置 SSH
+      - name: 配置部署 SSH
         if: steps.guard.outputs.skip == 'false'
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-        run: |
-          set -euo pipefail
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "${DEPLOY_PORT}" -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+        uses: ./.github/actions/setup-deploy-ssh
+        with:
+          auth_method: ${{ secrets.DEPLOY_AUTH_METHOD || 'key' }}
+          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
+          ssh_password: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+          host: ${{ secrets.DEPLOY_HOST }}
+          port: ${{ secrets.DEPLOY_PORT || '22' }}
       - name: 备份并上传部署文件
         if: steps.guard.outputs.skip == 'false'
         env:
@@ -231,16 +239,16 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+          ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "set -euo pipefail; cd /opt/fastapi-admin/deploy; test -f .env.production; cp -f docker-compose.yml docker-compose.yml.bak; mkdir -p nginx"
-          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" \
+          ci-scp -P "${DEPLOY_PORT}" \
             deploy/docker-compose.yml deploy/deploy_remote.sh \
             "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/"
-          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" \
+          ci-scp -P "${DEPLOY_PORT}" \
             deploy/nginx/fastapi-admin.conf \
             "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/nginx/"
           tar -C frontend-dist -czf /tmp/frontend-dist.tar.gz .
-          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" \
+          ci-scp -P "${DEPLOY_PORT}" \
             /tmp/frontend-dist.tar.gz \
             "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/frontend-dist.tar.gz"
       - name: 拉取镜像、执行迁移并重启服务
@@ -254,7 +262,7 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+          ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "docker login ghcr.io -u '${REGISTRY_USER}' --password-stdin" <<< "${REGISTRY_TOKEN}"
-          ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+          ci-ssh -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "chmod +x /opt/fastapi-admin/deploy/deploy_remote.sh && API_IMAGE='${API_IMAGE}' /opt/fastapi-admin/deploy/deploy_remote.sh"

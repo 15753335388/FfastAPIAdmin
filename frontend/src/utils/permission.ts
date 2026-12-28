@@ -40,6 +40,7 @@ const RESOURCE_LABELS: Record<string, string> = {
   task: '任务管理',
   notification: '消息通知',
   email: '邮件发送',
+  ops: '运维发布',
 }
 
 /** 按权限码前缀（冒号前的资源名）分组，未知资源回退为原始前缀。 */

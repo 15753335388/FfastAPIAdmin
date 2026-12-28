@@ -13,6 +13,7 @@ from app.api.v1 import (
     logs,
     menus,
     notifications,
+    ops,
     permissions,
     roles,
     tasks,
@@ -33,4 +34,5 @@ router.include_router(departments.router)
 router.include_router(menus.router)
 router.include_router(notifications.router)
 router.include_router(emails.router)
+router.include_router(ops.router)
 router.include_router(tasks.router)

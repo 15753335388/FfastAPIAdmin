@@ -194,8 +194,10 @@ docker compose --env-file .env.production exec -T mysql \
 | Secret | 必填 | 说明 |
 | --- | --- | --- |
 | `DEPLOY_HOST` | 是 | 服务器地址（如 `8.146.233.132`） |
-| `DEPLOY_USER` | 是 | 部署 SSH 用户（需能免密登录并执行 docker compose 与写入 `/opt/fastapi-admin/deploy`） |
-| `DEPLOY_SSH_KEY` | 是 | 部署私钥（对应服务器 `~/.ssh/authorized_keys`） |
+| `DEPLOY_USER` | 是 | 部署 SSH 用户（需能执行 docker compose 与写入 `/opt/fastapi-admin/deploy`） |
+| `DEPLOY_AUTH_METHOD` | 否 | 认证方式 `key`（默认）或 `password`；由运维发布中心同步时自动写入 |
+| `DEPLOY_SSH_KEY` | key 认证必填 | 部署私钥（对应服务器 `~/.ssh/authorized_keys`；可由运维发布中心生成/同步） |
+| `DEPLOY_SSH_PASSWORD` | password 认证必填 | 服务器登录密码（runner 通过 `sshpass` + `SSHPASS` 环境变量使用，不出现在命令行） |
 | `DEPLOY_PORT` | 否 | SSH 端口，默认 22 |
 
 - GHCR 镜像推送/拉取使用 Actions 内置 `GITHUB_TOKEN`（workflow 已声明 `packages: write` / `packages: read`），无需额外密码；首次推送后可在 GitHub Packages 中确认包权限允许仓库 Actions 访问。
@@ -206,6 +208,24 @@ docker compose --env-file .env.production exec -T mysql \
   `API_IMAGE=ghcr.io/<owner>/fastapi-admin-api:<旧tag> docker compose --env-file .env.production up -d api worker`
   （镜像需仍在 GHCR 中；`docker-compose.yml.bak` 为上一次部署前的 compose 备份）。
 - 本地等价验证命令：后端 `ruff check . && ruff format --check . && alembic check && pytest -q`；前端 `pnpm type-check && pnpm lint && pnpm format:check && pnpm test && pnpm build`。
+
+## 前端「运维发布」中心（/ops）
+
+管理后台新增「运维发布」页（权限 `ops:read` 查看、`ops:config` 保存/同步、`ops:run` 触发），把原先分散在 GitHub Secrets、服务器 `.env.production` 与人工文档里的配置统一到界面管理，但仍以 GitHub Actions 作为执行引擎：
+
+- **流水线页签**：查看 `ci-cd.yml` 与 `ops.yml` 的运行记录、作业与步骤状态、跳转 GitHub 日志；支持按分支/状态筛选、手动触发 CI/CD（可勾选 deploy）、重跑失败作业或整个运行。
+- **部署与服务器页签**：维护 GitHub 集成（owner/repo/workflow/branch/Token）、部署目标（host/port/user、`key`/`password` 认证与凭据、部署目录、前端目录、公网地址）、SMTP 配置与 `CORS_ORIGINS`；敏感值只写不读（接口仅返回 `has_*` 标记，不回显明文）。
+- **受控操作**：
+  - 「保存配置」：使用 `OPS_SECRET_KEY`（Fernet）加密写入 MySQL `sys_ops_config`；
+  - 「同步到 GitHub Secrets」：调用 GitHub API 把部署目标/凭据与白名单 SMTP/CORS 配置写入固定名称的仓库 Secrets（`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_AUTH_METHOD`、`DEPLOY_SSH_KEY`、`DEPLOY_SSH_PASSWORD`、`EMAIL_BACKEND`、`SMTP_*`、`CORS_ORIGINS`）；
+  - 「测试服务器连接」/「应用服务器配置」：触发 `.github/workflows/ops.yml` 的 `test-connection` / `apply-env`；服务器端 `deploy/ops_remote.sh` 只读检查环境，或从 stdin 读取白名单键更新 `.env.production`（备份为 `.production.bak`、`chmod 600`、`docker compose config` 校验、重启 api/worker、健康检查），不提供任意命令执行；
+  - 「立即部署」：触发 `ci-cd.yml`（`deploy=true`）。
+- **前置配置**：
+  - 服务器 `/opt/fastapi-admin/deploy/.env.production` 需要 `OPS_SECRET_KEY`（生成：`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`，与 compose 环境变量一起传入 api/worker；密钥变更后已保存密文需重新填写）；
+  - 界面填写 GitHub 仓库与 fine-grained PAT（需要该仓库 Actions 读写、Secrets 读写、Metadata 读权限）；PAT 仅加密保存在 MySQL，由后端代理调用 GitHub API（服务器已确认可访问 `api.github.com`）；
+  - 认证方式建议 `SSH 密钥`：保存私钥后界面会展示派生公钥，将其加入服务器 `/root/.ssh/authorized_keys`；若改用 `SSH 密码`，`DEPLOY_SSH_PASSWORD` 会同步为 GitHub Secret，`ops.yml` / `ci-cd.yml` 在 runner 上安装 `sshpass` 并通过 `SSHPASS` 环境变量完成 SSH/SCP；
+  - 服务器地址、端口、用户或密码变化时：在界面修改并「保存配置」→「同步到 GitHub Secrets」→「测试服务器连接」→「立即部署」即可，无需手工改多条配置。
+- 所有修改/同步/触发操作记录到操作日志（摘要自动脱敏 `password/token/secret/private_key/ssh_key`）；未配置 `OPS_SECRET_KEY` 时拒绝保存敏感字段。
 
 ## 安全与回滚
 

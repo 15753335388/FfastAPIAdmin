@@ -15,6 +15,7 @@ os.environ["CELERY_TASK_ALWAYS_EAGER"] = "true"
 os.environ["EMAIL_BACKEND"] = "console"
 os.environ["REDIS_URL"] = "redis://127.0.0.1:6379/15"
 os.environ["CACHE_DOUBLE_DELETE_DELAY_SECONDS"] = "0"
+os.environ["OPS_SECRET_KEY"] = "FAup1P0EMgSV8wiC3Yu3-0TW0ExRS5hoPARkDlSOodc="
 get_settings.cache_clear()
 
 import pytest  # noqa: E402
@@ -35,6 +36,7 @@ from app.models.file import FileRecord  # noqa: E402
 from app.models.log import LoginLog, OperationLog  # noqa: E402
 from app.models.menu import Menu  # noqa: E402
 from app.models.notification import Notification  # noqa: E402
+from app.models.ops import OpsConfig  # noqa: E402
 from app.models.permission import Permission  # noqa: E402
 from app.models.role import Role, sys_role_permissions  # noqa: E402
 from app.models.task import Task  # noqa: E402
@@ -58,6 +60,7 @@ async def prepare_database():
         await session.execute(delete(FileRecord))
         await session.execute(delete(Notification))
         await session.execute(delete(Task))
+        await session.execute(delete(OpsConfig))
         await session.execute(delete(OperationLog))
         await session.execute(delete(LoginLog))
         await session.execute(delete(TokenBlacklist))

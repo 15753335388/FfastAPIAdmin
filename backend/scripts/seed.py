@@ -190,6 +190,14 @@ _BUILTIN_MENUS = (
         "permission_code": "task:list",
         "sort": 12,
     },
+    {
+        "path": "/ops",
+        "name": "运维发布",
+        "component": "ops/OpsView",
+        "icon": "Monitor",
+        "permission_code": "ops:read",
+        "sort": 13,
+    },
 )
 
 
