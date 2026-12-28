@@ -27,6 +27,7 @@ export API_IMAGE
 docker compose --env-file .env.production pull api worker
 docker logout ghcr.io >/dev/null 2>&1 || true
 docker compose --env-file .env.production run --rm api alembic upgrade head
+docker compose --env-file .env.production run --rm api python scripts/seed.py
 docker compose --env-file .env.production up -d api worker
 
 for _ in $(seq 1 30); do
