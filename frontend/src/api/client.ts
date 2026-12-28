@@ -14,13 +14,21 @@ export class ApiError extends Error {
   readonly status?: number
   readonly code?: number
   readonly fieldErrors: string[]
+  readonly data?: unknown
 
-  constructor(message: string, status?: number, code?: number, fieldErrors: string[] = []) {
+  constructor(
+    message: string,
+    status?: number,
+    code?: number,
+    fieldErrors: string[] = [],
+    data?: unknown,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.fieldErrors = fieldErrors
+    this.data = data
   }
 }
 
@@ -65,12 +73,14 @@ function normalizeAxiosError(error: unknown): ApiError {
         message = '请求超时，请稍后重试'
       } else if (!axiosError.response) {
         message = '无法连接服务器，请检查后端服务是否启动'
+      } else if (status === 413) {
+        message = '文件超过服务器允许大小'
       } else {
         message = `请求失败（${status ?? '未知状态'}）`
       }
     }
 
-    return new ApiError(message, status, body?.code, fieldErrors)
+    return new ApiError(message, status, body?.code, fieldErrors, body?.data)
   }
 
   if (error instanceof Error) return new ApiError(error.message)
@@ -136,6 +146,16 @@ http.interceptors.response.use(
       throw normalizeAxiosError(error)
     }
 
+    // 下载接口使用 responseType=blob，错误信封也会是 Blob，先还原成 JSON 再归一化
+    if (error.response?.data instanceof Blob) {
+      try {
+        const text = await error.response.data.text()
+        error.response.data = JSON.parse(text)
+      } catch {
+        // 非 JSON 内容（如网关 HTML 错误页）保留原样，由后续逻辑给出通用提示
+      }
+    }
+
     const original = error.config as RetryableConfig | undefined
     const status = error.response?.status
     const url = original?.url ?? ''
@@ -173,7 +193,7 @@ export async function request<T>(config: AxiosRequestConfig): Promise<T> {
     const response = await http.request<ApiResponse<T>>(config)
     const body = response.data
     if (body.code !== 0) {
-      throw new ApiError(body.message || '请求失败', response.status, body.code)
+      throw new ApiError(body.message || '请求失败', response.status, body.code, [], body.data)
     }
     return body.data
   } catch (error) {

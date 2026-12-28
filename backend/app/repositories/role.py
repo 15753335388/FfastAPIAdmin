@@ -34,6 +34,18 @@ class RoleRepository(BaseRepository[Role]):
         )
         return list((await self.session.execute(stmt)).scalars().all())
 
+    async def get_by_codes(self, codes: list[str]) -> list[Role]:
+        """按角色编码批量读取角色及其权限，供导入等按编码引用的场景使用。"""
+        if not codes:
+            return []
+        stmt = (
+            select(Role)
+            .where(Role.code.in_(codes))
+            .options(selectinload(Role.permissions))
+            .order_by(Role.id)
+        )
+        return list((await self.session.execute(stmt)).scalars().all())
+
     async def list(
         self, *, page: int, page_size: int, keyword: str | None = None
     ) -> tuple[list[Role], int]:

@@ -25,9 +25,12 @@ from app.core.permissions import (  # noqa: E402
 )
 from app.core.security import hash_password  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
+from app.models.config import SystemConfig  # noqa: E402
+from app.models.menu import Menu  # noqa: E402
 from app.models.permission import Permission  # noqa: E402
 from app.models.role import Role  # noqa: E402
 from app.models.user import User  # noqa: E402
+from app.utils.time import utcnow  # noqa: E402
 
 _USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{2,49}$")
 
@@ -55,6 +58,163 @@ async def ensure_permissions(session) -> list[Permission]:
     return [by_code[definition.code] for definition in PERMISSION_DEFINITIONS]
 
 
+_BUILTIN_CONFIGS = (
+    {
+        "key": "site.name",
+        "name": "站点名称",
+        "value": "FastAPI Admin",
+        "value_type": "string",
+        "group_name": "site",
+        "description": "站点显示名称",
+        "is_public": True,
+    },
+    {
+        "key": "site.description",
+        "name": "站点描述",
+        "value": "基于 FastAPI 与 Vue 3 的管理后台",
+        "value_type": "string",
+        "group_name": "site",
+        "description": "站点简介",
+        "is_public": True,
+    },
+)
+
+
+async def ensure_configs(session) -> int:
+    """幂等写入内置配置；已存在的键不覆盖用户修改后的值。"""
+    existing = set((await session.execute(select(SystemConfig.key))).scalars().all())
+    created = 0
+    for item in _BUILTIN_CONFIGS:
+        if item["key"] in existing:
+            continue
+        session.add(SystemConfig(**item, is_builtin=True))
+        created += 1
+    await session.flush()
+    return created
+
+
+_BUILTIN_MENUS = (
+    {
+        "path": "/dashboard",
+        "name": "工作台",
+        "component": "dashboard/DashboardView",
+        "icon": "DataBoard",
+        "permission_code": None,
+        "sort": 1,
+    },
+    {
+        "path": "/users",
+        "name": "用户管理",
+        "component": "users/UsersView",
+        "icon": "Monitor",
+        "permission_code": "user:list",
+        "sort": 2,
+    },
+    {
+        "path": "/departments",
+        "name": "组织架构",
+        "component": "departments/DepartmentsView",
+        "icon": "OfficeBuilding",
+        "permission_code": "department:list",
+        "sort": 3,
+    },
+    {
+        "path": "/roles",
+        "name": "角色管理",
+        "component": "roles/RolesView",
+        "icon": "UserFilled",
+        "permission_code": "role:list",
+        "sort": 4,
+    },
+    {
+        "path": "/files",
+        "name": "文件管理",
+        "component": "files/FilesView",
+        "icon": "FolderOpened",
+        "permission_code": "file:list",
+        "sort": 5,
+    },
+    {
+        "path": "/logs",
+        "name": "日志管理",
+        "component": "logs/LogsView",
+        "icon": "Document",
+        "permission_code": "log:list",
+        "sort": 6,
+    },
+    {
+        "path": "/configs",
+        "name": "系统配置",
+        "component": "configs/ConfigsView",
+        "icon": "Setting",
+        "permission_code": "config:list",
+        "sort": 7,
+    },
+    {
+        "path": "/dicts",
+        "name": "数据字典",
+        "component": "dicts/DictsView",
+        "icon": "Collection",
+        "permission_code": "dict:list",
+        "sort": 8,
+    },
+    {
+        "path": "/menus",
+        "name": "菜单管理",
+        "component": "menus/MenusView",
+        "icon": "Menu",
+        "permission_code": "menu:list",
+        "sort": 9,
+    },
+    {
+        "path": "/profile",
+        "name": "个人中心",
+        "component": "profile/ProfileView",
+        "icon": "Avatar",
+        "permission_code": None,
+        "sort": 10,
+    },
+    {
+        "path": "/notifications",
+        "name": "消息通知",
+        "component": "notifications/NotificationsView",
+        "icon": "Bell",
+        "permission_code": None,
+        "sort": 11,
+    },
+    {
+        "path": "/tasks",
+        "name": "任务管理",
+        "component": "tasks/TasksView",
+        "icon": "Tickets",
+        "permission_code": "task:list",
+        "sort": 12,
+    },
+)
+
+
+async def ensure_menus(session) -> int:
+    """幂等写入内置菜单；已存在的路径不覆盖用户修改后的配置。"""
+    existing = set((await session.execute(select(Menu.path))).scalars().all())
+    created = 0
+    for item in _BUILTIN_MENUS:
+        if item["path"] in existing:
+            continue
+        session.add(
+            Menu(
+                **item,
+                type="menu",
+                is_enabled=True,
+                is_visible=True,
+                is_builtin=True,
+                description=None,
+            )
+        )
+        created += 1
+    await session.flush()
+    return created
+
+
 async def ensure_super_admin_role(session, permissions: list[Permission]) -> Role:
     """确保内置超级管理员角色存在并覆盖全部当前权限，重复执行结果一致。"""
     statement = (
@@ -72,6 +232,7 @@ async def ensure_super_admin_role(session, permissions: list[Permission]) -> Rol
         )
         session.add(role)
     role.is_builtin = True
+    role.data_scope = "all"
     role.permissions = permissions
     await session.flush()
     return role
@@ -109,6 +270,8 @@ async def seed() -> None:
     async with SessionLocal() as session:
         permissions = await ensure_permissions(session)
         role = await ensure_super_admin_role(session, permissions)
+        await ensure_configs(session)
+        await ensure_menus(session)
 
         statement = select(User).where(User.username == username).options(selectinload(User.roles))
         user = (await session.execute(statement)).scalar_one_or_none()
@@ -121,6 +284,8 @@ async def seed() -> None:
                 nickname="系统管理员",
                 is_active=True,
                 is_superuser=True,
+                must_change_password=True,
+                password_changed_at=utcnow(),
             )
             user.roles = [role]
             session.add(user)

@@ -14,6 +14,7 @@ from app.repositories.permission import PermissionRepository
 from app.repositories.role import RoleRepository
 from app.schemas.role import RoleCreate, RoleUpdate
 from app.services.common import commit_or_conflict, ensure_permissions_cover
+from app.services.data_scope import SCOPE_PRIORITY, resolve_scope_name
 
 
 class RoleService:
@@ -45,6 +46,19 @@ class RoleService:
         return permissions
 
     @staticmethod
+    def _ensure_data_scope_cover(actor: User, target_scope: str) -> None:
+        """非超管不能创建或修改出比自身更宽的数据权限范围。"""
+        if actor.is_superuser:
+            return
+        actor_scope = resolve_scope_name(actor)
+        if SCOPE_PRIORITY.get(target_scope, 0) > SCOPE_PRIORITY.get(actor_scope, 0):
+            raise AppError(
+                ErrorCode.FORBIDDEN,
+                "不能设置超出自身的数据权限范围",
+                status_code=403,
+            )
+
+    @staticmethod
     def _codes(permissions: list[Permission]) -> set[str]:
         return {permission.code for permission in permissions}
 
@@ -57,12 +71,14 @@ class RoleService:
 
         permissions = await self._get_permissions(payload.permission_ids)
         ensure_permissions_cover(actor, self._codes(permissions), "分配这些权限")
+        self._ensure_data_scope_cover(actor, payload.data_scope)
 
         role = Role(
             name=payload.name,
             code=payload.code,
             description=payload.description,
             is_builtin=False,
+            data_scope=payload.data_scope,
         )
         role.permissions = permissions
         await self.roles.add(role)
@@ -79,6 +95,11 @@ class RoleService:
 
         data = payload.model_dump(exclude_unset=True)
         permission_ids = data.pop("permission_ids", None)
+
+        if role.is_builtin and data.get("data_scope") not in (None, "all"):
+            raise AppError(ErrorCode.BAD_REQUEST, "内置角色数据权限必须为全部数据", status_code=400)
+        if "data_scope" in data:
+            self._ensure_data_scope_cover(actor, data["data_scope"])
 
         name = data.get("name")
         if name is not None and name != role.name:

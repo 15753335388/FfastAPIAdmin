@@ -5,6 +5,7 @@
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -12,6 +13,7 @@ from app.schemas.permission import PermissionOut
 
 # 角色编码供程序识别：小写字母开头，只允许小写字母、数字及 _ : -
 ROLE_CODE_PATTERN = r"^[a-z][a-z0-9_:-]{1,49}$"
+DataScope = Literal["all", "dept", "dept_and_children", "self"]
 
 
 def _unique_positive_ids(values: list[int] | None) -> list[int] | None:
@@ -39,6 +41,7 @@ class RoleCreate(BaseModel):
     code: str = Field(pattern=ROLE_CODE_PATTERN)
     description: str | None = Field(default=None, max_length=255)
     permission_ids: list[int] = Field(default_factory=list)
+    data_scope: DataScope = "self"
 
     @field_validator("name")
     @classmethod
@@ -72,6 +75,7 @@ class RoleUpdate(BaseModel):
     code: str | None = Field(default=None, pattern=ROLE_CODE_PATTERN)
     description: str | None = Field(default=None, max_length=255)
     permission_ids: list[int] | None = None
+    data_scope: DataScope | None = None
 
     @field_validator("name")
     @classmethod
@@ -97,7 +101,7 @@ class RoleUpdate(BaseModel):
 
     @model_validator(mode="after")
     def reject_explicit_null(self) -> "RoleUpdate":
-        for field in ("name", "code", "permission_ids"):
+        for field in ("name", "code", "permission_ids", "data_scope"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} 不能为 null")
         return self
@@ -113,6 +117,7 @@ class RoleOut(BaseModel):
     code: str
     description: str | None
     is_builtin: bool
+    data_scope: str
     permissions: list[PermissionOut] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

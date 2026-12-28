@@ -9,6 +9,9 @@ from contextvars import ContextVar
 
 REQUEST_ID_HEADER = "X-Request-ID"
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
+# 当前请求的客户端信息，供 service 层写审计日志时读取，无需逐层传递 Request
+client_ip_var: ContextVar[str] = ContextVar("client_ip", default="")
+user_agent_var: ContextVar[str] = ContextVar("user_agent", default="")
 
 
 class RequestIdFilter(logging.Filter):

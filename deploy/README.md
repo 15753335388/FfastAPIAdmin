@@ -8,6 +8,9 @@
 
 - `mysql`：MySQL 8.4，`utf8mb4`，数据保存在命名卷 `mysql_data`，不向主机或公网发布 3306 端口。
 - `api`：由 `backend/Dockerfile` 构建，仅发布到主机回环 `127.0.0.1:8000`，由 Nginx 对外提供 80 端口。
+- `rabbitmq`：Celery 消息队列（内部网络，不发布端口），任务状态记录在 MySQL `sys_task`。
+- `worker`：Celery worker（与 `api` 共用镜像）。
+- `redis`：缓存与分布式支撑（AOF 持久化，密码来自 `REDIS_PASSWORD`，内部网络不发布端口）；Redis 不可用时应用会降级回退 MySQL/无缓存。
 - 所有生产配置和密钥只存放在服务器上的 `deploy/.env.production`（权限 600），不提交、不打包上传本地 `.env`。
 
 ## 目录
@@ -17,6 +20,7 @@ backend/Dockerfile
 backend/.dockerignore
 deploy/
 ├── docker-compose.yml
+├── deploy_remote.sh
 ├── nginx/fastapi-admin.conf
 ├── env.production.example
 └── README.md
@@ -47,8 +51,11 @@ openssl rand -hex 16   # 生成 SEED_ADMIN_PASSWORD
 - `MYSQL_PASSWORD` 必须同时用于 `DATABASE_URL` 中 `fastapi_admin` 用户的密码。
 - 当前数据库服务名是 `mysql`，因此 `DATABASE_URL` 的主机部分为 `mysql:3306`。
 - `CORS_ORIGINS` 是 JSON 数组字符串，外层用单引号包裹，便于 Compose 读取。
-- `APP_ENV=production` 时应用会拒绝 `DEBUG=true`、CORS 通配符 `*` 和示例 JWT 密钥。
+- `APP_ENV=production` 时应用会拒绝 `DEBUG=true`、CORS 通配符 `*`、示例 JWT 密钥以及使用 `guest:guest` 的 `CELERY_BROKER_URL`。
 - `SEED_ADMIN_PASSWORD` 仅用于首次初始化管理员；管理员创建后 seed 不会重置密码，可在首次登录改密后从文件中移除。
+- `RABBITMQ_DEFAULT_USER/PASS` 同时用于 RabbitMQ 容器与 `CELERY_BROKER_URL`；`EMAIL_BACKEND=console` 时邮件只写日志，要真实发信改为 `smtp` 并填写 `SMTP_HOST`/`SMTP_FROM` 等。
+- `REDIS_PASSWORD` 同时用于 Redis 容器启动参数与 `REDIS_URL`（`redis://:<密码>@redis:6379/0`）；`CONFIG_CACHE_TTL_SECONDS`/`DICT_CACHE_TTL_SECONDS` 控制配置与字典缓存时间。
+- 所有 API/worker 容器共用同一份 `x-backend-env`（含 `REDIS_URL`），不要为部分实例单独关闭或改写 Redis 配置；`CACHE_DOUBLE_DELETE_DELAY_SECONDS=0.5`、`AUTH_BLACKLIST_NEGATIVE_CACHE_SECONDS=5` 控制缓存失效与黑名单负缓存窗口。
 
 ### 2. 构建并启动数据库
 
@@ -70,13 +77,15 @@ docker compose --env-file .env.production run --rm api python scripts/seed.py
 
 再次执行 seed 应提示超级管理员已存在，用于确认幂等。
 
-### 4. 启动 API
+### 4. 启动 API、RabbitMQ 与 Celery worker
 
 ```bash
-docker compose --env-file .env.production up -d api
+docker compose --env-file .env.production up -d rabbitmq redis api worker
 docker compose --env-file .env.production ps
-docker compose --env-file .env.production logs --tail=100 api
+docker compose --env-file .env.production logs --tail=100 api worker
 ```
+
+`worker` 与 `api` 使用同一镜像，执行 `celery -A app.worker.celery_app:celery_app worker`；任务状态记录在 MySQL `sys_task` 表，可在后台「任务管理」页查看与重试。
 
 ### 5. 配置 Nginx
 
@@ -95,7 +104,7 @@ Nginx 将 80 端口的全部路径代理到 `127.0.0.1:8000`，因此 `/api/v1/*
 - 部署目录：`/opt/fastapi-admin/`；后端源码 `backend/`，部署文件 `deploy/`
 - 数据库与配置：`deploy/.env.production`（`600`，包含生成的 MySQL、JWT 与初始管理员密码，不在仓库中）
 - Nginx 站点配置：`/etc/nginx/conf.d/fastapi-admin.conf`
-- Compose 项目名：`fastapi-admin`；容器：`fastapi-admin-api-1`、`fastapi-admin-mysql-1`
+- Compose 项目名：`fastapi-admin`；容器：`fastapi-admin-api-1`、`fastapi-admin-mysql-1`、`fastapi-admin-rabbitmq-1`、`fastapi-admin-redis-1`、`fastapi-admin-worker-1`
 
 查看初始管理员密码（仅服务器 root 可读）：
 
@@ -117,10 +126,13 @@ docker compose --env-file .env.production logs -f --tail=200 api
 # 重启
 docker compose --env-file .env.production restart api
 
-# 更新后端代码后：重新构建并滚动启动
+# 更新后端代码后：重新构建并滚动启动（worker 与 api 共用镜像）
 docker compose --env-file .env.production build api
 docker compose --env-file .env.production run --rm api alembic upgrade head
-docker compose --env-file .env.production up -d api
+docker compose --env-file .env.production up -d api worker
+
+# 查看 Celery worker 日志
+docker compose --env-file .env.production logs -f --tail=200 worker
 ```
 
 ### 数据库备份与恢复
@@ -136,11 +148,42 @@ docker compose --env-file .env.production exec -T mysql \
   sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' < backup_xxx.sql
 ```
 
-备份文件包含业务数据，请限制访问权限并妥善保存。
+备份文件包含业务数据，请限制访问权限并妥善保存。文件上传内容保存在 `uploads_data` 卷中（容器内 `/srv/app/uploads`），需与 MySQL 一起纳入备份；Nginx `client_max_body_size` 需不小于 `UPLOAD_MAX_SIZE_MB + 2m`，且不要配置 `/uploads/` 静态目录以免绕过鉴权。
+
+## GitHub Actions CI/CD
+
+仓库内置 `.github/workflows/ci-cd.yml`：
+
+- **CI（所有 push / pull_request）**：
+  - 后端：MySQL 8.4 + Redis 7 service 容器，执行 `ruff check`、`ruff format --check`、`alembic upgrade head` + `alembic check`、`pytest`；
+  - 前端：Node 22 + pnpm 10，执行 `pnpm install --frozen-lockfile`、`type-check`、`lint`、`format:check`、`test`、`build`，并上传 `frontend/dist` 为 artifact（保留 7 天，不自动发布静态站）；
+  - 镜像：构建 `backend/Dockerfile`（PR 与非 main 分支仅构建验证，不推送）。
+- **CD（push 到 `main`，或手动触发 `workflow_dispatch` 并勾选 `deploy`）**：
+  - 推送镜像到 GHCR：`ghcr.io/<小写 owner>/fastapi-admin-api:sha-<commit前12位>` 与 `:latest`；
+  - 通过 SSH 登录服务器：备份并上传最新 `deploy/docker-compose.yml` 与 `deploy/deploy_remote.sh`，用 `GITHUB_TOKEN` 登录 GHCR 拉取镜像，执行 `alembic upgrade head`，重启 `api` / `worker`，轮询 `http://127.0.0.1:8000/api/v1/health` 完成健康检查；
+  - `deploy` 作业使用 `production` Environment 且串行执行（`deploy-production` 并发组，不取消进行中的部署）。
+
+在 GitHub 仓库 **Settings → Secrets and variables → Actions** 配置（建议放在 `production` Environment 下）：
+
+| Secret | 必填 | 说明 |
+| --- | --- | --- |
+| `DEPLOY_HOST` | 是 | 服务器地址（如 `8.146.236.233`） |
+| `DEPLOY_USER` | 是 | 部署 SSH 用户（需能免密登录并执行 docker compose 与写入 `/opt/fastapi-admin/deploy`） |
+| `DEPLOY_SSH_KEY` | 是 | 部署私钥（对应服务器 `~/.ssh/authorized_keys`） |
+| `DEPLOY_PORT` | 否 | SSH 端口，默认 22 |
+
+- GHCR 镜像推送/拉取使用 Actions 内置 `GITHUB_TOKEN`（workflow 已声明 `packages: write` / `packages: read`），无需额外密码；首次推送后可在 GitHub Packages 中确认包权限允许仓库 Actions 访问。
+- 未配置 `DEPLOY_HOST` / `DEPLOY_USER` / `DEPLOY_SSH_KEY` 时，部署作业输出 warning 并跳过服务器操作（流水线保持绿色），CI 与镜像构建仍正常执行。
+- 服务器前置条件：`/opt/fastapi-admin/deploy/.env.production` 已包含 `DATABASE_URL`、`JWT_SECRET_KEY`、`CELERY_BROKER_URL`、`REDIS_URL` 等变量（workflow 不会覆盖服务器密钥文件，缺失时部署步骤报错退出）；服务器可访问 `ghcr.io`。
+- 手动触发：Actions → CI/CD → Run workflow，勾选 `deploy` 可按当前分支提交推送镜像并部署。
+- 回滚：在服务器 `/opt/fastapi-admin/deploy` 使用旧镜像标签执行
+  `API_IMAGE=ghcr.io/<owner>/fastapi-admin-api:<旧tag> docker compose --env-file .env.production up -d api worker`
+  （镜像需仍在 GHCR 中；`docker-compose.yml.bak` 为上一次部署前的 compose 备份）。
+- 本地等价验证命令：后端 `ruff check . && ruff format --check . && alembic check && pytest -q`；前端 `pnpm type-check && pnpm lint && pnpm format:check && pnpm test && pnpm build`。
 
 ## 安全与回滚
 
-- 不要执行 `docker compose down -v`，`-v` 会删除 MySQL 数据卷。
+- 不要执行 `docker compose down -v`，`-v` 会删除 MySQL、RabbitMQ 等数据卷。
 - 应用发布失败时保留卷和数据，回退代码后重新 `build`、`up -d api`。
 - Nginx 配置先执行 `nginx -t`；校验失败时不要 reload，直接修复或删除本项目新增的配置文件。
 - 仓库中的 `env.production.example` 只含占位符，服务器上的 `.env.production` 权限保持 600。

@@ -16,6 +16,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.security import validate_password_strength
+from app.schemas.department import DepartmentBrief
 from app.schemas.role import RoleBrief
 
 # 登录名以字母开头，允许字母、数字、下划线、点和短横线，总长 3~50
@@ -46,6 +48,7 @@ class UserCreate(BaseModel):
     nickname: str | None = Field(default=None, max_length=50)
     email: EmailStr | None = None
     role_ids: list[int] = Field(default_factory=list)
+    dept_id: int | None = Field(default=None, ge=1)
     is_active: bool = True
     is_superuser: bool = False
 
@@ -53,6 +56,11 @@ class UserCreate(BaseModel):
     @classmethod
     def normalize_optional_text(cls, value: object) -> object:
         return _normalize_optional_text(value)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
     @field_validator("role_ids")
     @classmethod
@@ -72,6 +80,7 @@ class UserUpdate(BaseModel):
     nickname: str | None = Field(default=None, max_length=50)
     email: EmailStr | None = None
     role_ids: list[int] | None = None
+    dept_id: int | None = Field(default=None, ge=1)
     is_active: bool | None = None
     is_superuser: bool | None = None
 
@@ -98,6 +107,11 @@ class UserResetPassword(BaseModel):
 
     new_password: str = Field(min_length=8, max_length=128)
 
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
+
 
 class UserOut(BaseModel):
     """用户输出模型；绝不包含密码哈希等敏感字段。
@@ -114,6 +128,10 @@ class UserOut(BaseModel):
     email: EmailStr | None
     is_active: bool
     is_superuser: bool
+    must_change_password: bool = False
+    password_changed_at: datetime | None = None
+    dept_id: int | None = None
+    department: DepartmentBrief | None = None
     roles: list[RoleBrief] = Field(default_factory=list)
     permissions: list[str] = Field(
         default_factory=list,
@@ -122,3 +140,19 @@ class UserOut(BaseModel):
     )
     created_at: datetime
     updated_at: datetime
+
+
+class UserImportError(BaseModel):
+    """导入校验失败的单元格定位与原因；row 为 Excel 中的实际行号。"""
+
+    row: int
+    field: str | None = None
+    message: str
+
+
+class UserImportResult(BaseModel):
+    """批量导入结果；errors 非空时 created 必为 0（全有或全无）。"""
+
+    total_rows: int
+    created: int
+    errors: list[UserImportError] = Field(default_factory=list)

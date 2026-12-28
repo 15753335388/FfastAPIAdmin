@@ -1,4 +1,5 @@
 import type { PageQuery } from '@/types/api'
+import type { DepartmentBrief } from '@/types/department'
 import type { RoleBrief } from '@/types/role'
 
 export interface User {
@@ -8,6 +9,10 @@ export interface User {
   email: string | null
   is_active: boolean
   is_superuser: boolean
+  must_change_password: boolean
+  password_changed_at: string | null
+  dept_id: number | null
+  department: DepartmentBrief | null
   roles: RoleBrief[]
   permissions: string[]
   created_at: string
@@ -25,6 +30,7 @@ export interface UserCreatePayload {
   nickname?: string | null
   email?: string | null
   role_ids?: number[]
+  dept_id?: number | null
   is_active?: boolean
   is_superuser?: boolean
 }
@@ -34,10 +40,28 @@ export interface UserUpdatePayload {
   nickname?: string | null
   email?: string | null
   role_ids?: number[]
+  dept_id?: number | null
   is_active?: boolean
   is_superuser?: boolean
 }
 
 export interface ResetPasswordPayload {
   new_password: string
+}
+
+export interface UserExportQuery {
+  keyword?: string
+  is_active?: boolean
+}
+
+export interface UserImportError {
+  row: number
+  field: string | null
+  message: string
+}
+
+export interface UserImportResult {
+  total_rows: number
+  created: number
+  errors: UserImportError[]
 }

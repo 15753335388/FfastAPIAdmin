@@ -41,6 +41,8 @@ class Role(TimestampMixin, Base):
     code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # 行级数据权限范围：all / dept / dept_and_children / self
+    data_scope: Mapped[str] = mapped_column(String(20), nullable=False, default="self")
 
     # 所有关系均禁止隐式懒加载，异步代码需通过 selectinload 显式指定
     permissions: Mapped[list["Permission"]] = relationship(  # noqa: F821

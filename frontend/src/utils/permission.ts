@@ -31,6 +31,15 @@ const RESOURCE_LABELS: Record<string, string> = {
   user: '用户管理',
   role: '角色管理',
   permission: '权限管理',
+  file: '文件管理',
+  log: '日志管理',
+  config: '系统配置',
+  dict: '数据字典',
+  department: '组织架构',
+  menu: '菜单管理',
+  task: '任务管理',
+  notification: '消息通知',
+  email: '邮件发送',
 }
 
 /** 按权限码前缀（冒号前的资源名）分组，未知资源回退为原始前缀。 */

@@ -12,10 +12,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
+from app.core.audit import OperationLogMiddleware
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
+from app.core.redis import close_redis
 from app.db.session import engine
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await close_redis()
         await engine.dispose()
         logger.info("数据库连接池已关闭")
 
@@ -56,9 +59,11 @@ def create_app() -> FastAPI:
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
-            expose_headers=["X-Request-ID"],
+            expose_headers=["X-Request-ID", "Content-Disposition"],
         )
-    # 最后添加的中间件位于最外层，确保预检请求也带 request_id 和访问日志
+    # 最后添加的中间件位于最外层：RequestContext 先写入 request_id/客户端信息，
+    # 内层操作日志中间件才能拿到完整上下文
+    app.add_middleware(OperationLogMiddleware)
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)

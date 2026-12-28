@@ -6,6 +6,47 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# API 与 Celery worker 共用同一后端镜像和环境变量
+x-backend-env: &backend-env
+  APP_NAME: ${APP_NAME:-FastAPI Admin}
+  APP_ENV: production
+  DEBUG: "false"
+  API_V1_PREFIX: /api/v1
+  DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+  DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}
+  JWT_ALGORITHM: HS256
+  ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+  REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+  CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  STORAGE_BACKEND: local
+  UPLOAD_DIR: /srv/app/uploads
+  UPLOAD_MAX_SIZE_MB: ${UPLOAD_MAX_SIZE_MB:-10}
+  UPLOAD_ALLOWED_EXTENSIONS: '${UPLOAD_ALLOWED_EXTENSIONS:-["jpg","jpeg","png","gif","webp","pdf","txt","csv","doc","docx","xls","xlsx","ppt","pptx","zip"]}'
+  UPLOAD_INLINE_EXTENSIONS: '${UPLOAD_INLINE_EXTENSIONS:-["jpg","jpeg","png","gif","webp","pdf"]}'
+  CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required}
+  CELERY_TASK_ALWAYS_EAGER: "false"
+  REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+  REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-fastapi_admin:}
+  CONFIG_CACHE_TTL_SECONDS: ${CONFIG_CACHE_TTL_SECONDS:-300}
+  DICT_CACHE_TTL_SECONDS: ${DICT_CACHE_TTL_SECONDS:-300}
+  AUTH_BLACKLIST_NEGATIVE_CACHE_SECONDS: ${AUTH_BLACKLIST_NEGATIVE_CACHE_SECONDS:-30}
+  EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  SMTP_FROM_NAME: ${SMTP_FROM_NAME:-FastAPI Admin}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+  SMTP_START_TLS: ${SMTP_START_TLS:-true}
+  SMTP_TIMEOUT: ${SMTP_TIMEOUT:-15}
+  SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME:-admin}
+  SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+
 services:
   mysql:
     image: ${MYSQL_IMAGE:-mysql:8.4}
@@ -33,32 +74,55 @@ services:
       - internal
     logging: *default-logging
 
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-rabbitmq:4-management-alpine}
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?RABBITMQ_DEFAULT_USER is required}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - internal
+    logging: *default-logging
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - internal
+    logging: *default-logging
+
   api:
     build:
       context: ../backend
       dockerfile: Dockerfile
       args:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.11-slim}
-    image: fastapi-admin-api:local
+    image: ${API_IMAGE:-fastapi-admin-api:local}
     restart: unless-stopped
-    # 显式列出变量，避免把 MySQL root 密码等无关密钥注入 API 容器
-    environment:
-      APP_NAME: ${APP_NAME:-FastAPI Admin}
-      APP_ENV: production
-      DEBUG: "false"
-      API_V1_PREFIX: /api/v1
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
-      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
-      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}
-      JWT_ALGORITHM: HS256
-      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
-      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
-      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME:-admin}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+    # 显式列出变量，避免把 MySQL/ RabbitMQ 管理密码等无关密钥注入 API 容器
+    environment: *backend-env
     command:
       - uvicorn
       - app.main:app
@@ -71,8 +135,14 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads_data:/srv/app/uploads
     healthcheck:
       test:
         - CMD
@@ -87,8 +157,38 @@ services:
       - internal
     logging: *default-logging
 
+  worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.11-slim}
+    image: ${API_IMAGE:-fastapi-admin-api:local}
+    restart: unless-stopped
+    environment: *backend-env
+    command:
+      - celery
+      - -A
+      - app.worker.celery_app:celery_app
+      - worker
+      - --loglevel=INFO
+      - --concurrency=2
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - internal
+    logging: *default-logging
+
 volumes:
   mysql_data:
+  uploads_data:
+  rabbitmq_data:
+  redis_data:
 
 networks:
   internal:

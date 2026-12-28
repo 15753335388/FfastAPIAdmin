@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.deps import DbSession
 from app.api.responses import success
 from app.core.exceptions import AppError, ErrorCode
+from app.core.redis import ping_redis
 from app.schemas.common import ApiResponse
 from app.schemas.health import HealthOut
 
@@ -28,4 +29,5 @@ async def health_check(request: Request, db: DbSession) -> ApiResponse[HealthOut
             "数据库暂不可用",
             status_code=503,
         ) from exc
-    return success(HealthOut(status="ok", database="ok"), request)
+    redis_status = await ping_redis()
+    return success(HealthOut(status="ok", database="ok", redis=redis_status), request)

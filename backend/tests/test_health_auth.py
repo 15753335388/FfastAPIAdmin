@@ -14,7 +14,7 @@ async def test_health_check_echoes_request_id(client):
     assert response.headers["X-Request-ID"] == "req-health-001"
     body = response.json()
     assert body["code"] == 0
-    assert body["data"] == {"status": "ok", "database": "ok"}
+    assert body["data"] == {"status": "ok", "database": "ok", "redis": "ok"}
     assert body["request_id"] == "req-health-001"
 
 
