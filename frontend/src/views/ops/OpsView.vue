@@ -21,6 +21,11 @@ import { formatDateTime } from '@/utils/datetime'
 const auth = useAuthStore()
 const canConfig = computed(() => auth.hasPermission('ops:config'))
 const canRun = computed(() => auth.hasPermission('ops:run'))
+const githubConfigured = computed(() =>
+  Boolean(
+    config.value?.github_owner && config.value?.github_repo && config.value?.has_github_token,
+  ),
+)
 
 const activeTab = ref<'pipeline' | 'config'>('pipeline')
 
@@ -328,6 +333,12 @@ function shortSha(sha: string): string {
 }
 
 async function loadRuns(silent = false): Promise<void> {
+  if (!githubConfigured.value) {
+    runs.value = []
+    runTotal.value = 0
+    runsError.value = ''
+    return
+  }
   if (!silent) runsLoading.value = true
   try {
     const result = await listPipelineRuns({
@@ -350,6 +361,10 @@ async function loadRuns(silent = false): Promise<void> {
     runsLoading.value = false
   }
 }
+
+watch(githubConfigured, (configured) => {
+  if (configured && activeTab.value === 'pipeline') void loadRuns()
+})
 
 function handleRunSearch(): void {
   runPage.page = 1
@@ -380,6 +395,10 @@ async function openDetail(run: PipelineRun): Promise<void> {
 }
 
 function openTrigger(): void {
+  if (!githubConfigured.value) {
+    ElMessage.warning('请先配置 GitHub 集成并同步 Secrets')
+    return
+  }
   triggerForm.branch = form.github_branch || 'main'
   triggerForm.deploy = false
   triggerVisible.value = true
@@ -485,7 +504,7 @@ let pollTimer: number | undefined
 
 function startPolling(): void {
   pollTimer = window.setInterval(() => {
-    if (activeTab.value !== 'pipeline' || runsLoading.value || !config.value) return
+    if (activeTab.value !== 'pipeline' || runsLoading.value || !githubConfigured.value) return
     const active = runs.value.some(
       (run) => run.status === 'queued' || run.status === 'in_progress' || run.status === 'waiting',
     )
@@ -538,6 +557,18 @@ onBeforeUnmount(() => {
               前往部署与服务器配置
             </el-button>
           </el-alert>
+          <el-alert
+            v-else-if="config && !githubConfigured"
+            class="ops-alert"
+            type="info"
+            :closable="false"
+            show-icon
+            title="尚未配置 GitHub 集成，无法查询流水线。请先在「部署与服务器」页签填写 owner / repo / Token 并同步到 GitHub Secrets。"
+          >
+            <el-button v-if="canConfig" link type="primary" @click="activeTab = 'config'">
+              前往部署与服务器配置
+            </el-button>
+          </el-alert>
 
           <div class="filter-bar">
             <el-select v-model="workflowFilter">
@@ -560,7 +591,13 @@ onBeforeUnmount(() => {
             />
             <el-button type="primary" :icon="Search" @click="handleRunSearch">查询</el-button>
             <el-button @click="handleRunReset">重置</el-button>
-            <el-button v-if="canRun" type="primary" :icon="VideoPlay" @click="openTrigger">
+            <el-button
+              v-if="canRun"
+              type="primary"
+              :icon="VideoPlay"
+              :disabled="!githubConfigured"
+              @click="openTrigger"
+            >
               触发 CI/CD
             </el-button>
           </div>
