@@ -117,5 +117,5 @@ pnpm dev
 ## 生产部署要点
 
 - 后端通过环境变量注入 `APP_ENV=production`、数据库连接、强随机 `JWT_SECRET_KEY` 和允许的前端来源；启动前执行 `alembic upgrade head`。
-- 前端执行 `pnpm build` 后将 `frontend/dist/` 交给 Nginx 等静态服务器，并把 `/api` 反向代理到后端；路由使用 history 模式，需要配置回退到 `index.html`。
+- 前端执行 `pnpm build` 后由 CI/CD 发布到服务器 `/var/www/fastapi-admin`，Nginx 静态托管并反代 `/api` 到后端；路由使用 history 模式，已配置回退到 `index.html`。
 - 不要提交任何 `.env` 文件。生产环境应使用最小权限的 MySQL 账号。

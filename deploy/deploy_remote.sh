@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 由 GitHub Actions 通过 SSH 在服务器部署目录执行；需要环境变量 API_IMAGE。
-# 步骤：检查配置 -> 拉取镜像 -> 数据库迁移 -> 重启 api/worker -> 健康检查。
+# 步骤：检查配置 -> 发布前端静态文件 -> 同步 Nginx 配置 -> 拉取镜像 -> 数据库迁移/初始化 -> 重启 api/worker -> 健康检查。
 set -euo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-/opt/fastapi-admin/deploy}"
@@ -23,6 +23,40 @@ for key in DATABASE_URL JWT_SECRET_KEY CELERY_BROKER_URL REDIS_URL; do
   fi
 done
 
+# 1. 发布前端静态文件（构建产物由 CI 上传为 frontend-dist.tar.gz）
+FRONTEND_ARCHIVE="${FRONTEND_ARCHIVE:-$DEPLOY_DIR/frontend-dist.tar.gz}"
+WEB_ROOT="${WEB_ROOT:-/var/www/fastapi-admin}"
+if [[ -f "$FRONTEND_ARCHIVE" ]]; then
+  rm -rf "${WEB_ROOT}.new" "${WEB_ROOT}.old"
+  mkdir -p "${WEB_ROOT}.new"
+  tar -xzf "$FRONTEND_ARCHIVE" -C "${WEB_ROOT}.new"
+  if [[ -d "$WEB_ROOT" ]]; then
+    mv "$WEB_ROOT" "${WEB_ROOT}.old"
+  fi
+  mv "${WEB_ROOT}.new" "$WEB_ROOT"
+  rm -rf "${WEB_ROOT}.old"
+  chmod -R a+rX "$WEB_ROOT"
+  rm -f "$FRONTEND_ARCHIVE"
+  echo "前端静态文件已发布到 ${WEB_ROOT}"
+else
+  echo "未找到前端构建包 ${FRONTEND_ARCHIVE}，跳过前端发布"
+fi
+
+# 2. 同步 Nginx 配置并重载（配置无变化时不重载）
+if command -v nginx >/dev/null 2>&1 && [[ -f "$DEPLOY_DIR/nginx/fastapi-admin.conf" ]]; then
+  if ! cmp -s "$DEPLOY_DIR/nginx/fastapi-admin.conf" /etc/nginx/conf.d/fastapi-admin.conf; then
+    cp -a /etc/nginx/conf.d/fastapi-admin.conf "/etc/nginx/conf.d/fastapi-admin.conf.bak.$(date +%s)" 2>/dev/null || true
+    cp "$DEPLOY_DIR/nginx/fastapi-admin.conf" /etc/nginx/conf.d/fastapi-admin.conf
+    rm -f /etc/nginx/sites-enabled/default
+    nginx -t
+    systemctl reload nginx
+    echo "Nginx 配置已更新并重载"
+  else
+    echo "Nginx 配置无变化"
+  fi
+fi
+
+# 3. 拉取镜像、迁移/初始化并重启服务
 export API_IMAGE
 docker compose --env-file .env.production pull api worker
 docker logout ghcr.io >/dev/null 2>&1 || true
@@ -30,8 +64,14 @@ docker compose --env-file .env.production run --rm api alembic upgrade head
 docker compose --env-file .env.production run --rm api python scripts/seed.py
 docker compose --env-file .env.production up -d api worker
 
+# 4. 健康检查
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8000/api/v1/health >/dev/null 2>&1; then
+    if [[ -f "${WEB_ROOT}/index.html" ]]; then
+      echo "前端入口存在：${WEB_ROOT}/index.html"
+    else
+      echo "警告：未找到 ${WEB_ROOT}/index.html，请确认前端构建包已上传" >&2
+    fi
     docker compose --env-file .env.production ps
     exit 0
   fi

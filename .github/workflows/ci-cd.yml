@@ -205,6 +205,12 @@ jobs:
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: 下载前端构建产物
+        if: steps.guard.outputs.skip == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend-dist
       - name: 配置 SSH
         if: steps.guard.outputs.skip == 'false'
         env:
@@ -226,10 +232,17 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i ~/.ssh/deploy_key -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "set -euo pipefail; cd /opt/fastapi-admin/deploy; test -f .env.production; cp -f docker-compose.yml docker-compose.yml.bak"
+            "set -euo pipefail; cd /opt/fastapi-admin/deploy; test -f .env.production; cp -f docker-compose.yml docker-compose.yml.bak; mkdir -p nginx"
           scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" \
             deploy/docker-compose.yml deploy/deploy_remote.sh \
             "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/"
+          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" \
+            deploy/nginx/fastapi-admin.conf \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/nginx/"
+          tar -C frontend-dist -czf /tmp/frontend-dist.tar.gz .
+          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" \
+            /tmp/frontend-dist.tar.gz \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/fastapi-admin/deploy/frontend-dist.tar.gz"
       - name: 拉取镜像、执行迁移并重启服务
         if: steps.guard.outputs.skip == 'false'
         env:

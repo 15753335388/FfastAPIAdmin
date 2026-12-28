@@ -3,11 +3,14 @@
 本目录用于把 `backend/` 部署到 Linux 服务器：
 
 ```text
-浏览器 ──HTTP:80──▶ 主机 Nginx ──▶ 127.0.0.1:8000（api 容器） ──▶ mysql:3306（内部网络）
+浏览器 ──HTTP:80──▶ 主机 Nginx
+                    ├── /、/assets/* 等 ──▶ 前端静态文件（/var/www/fastapi-admin）
+                    └── /api/*、/docs 等 ──▶ 127.0.0.1:8000（api 容器） ──▶ mysql:3306（内部网络）
 ```
 
 - `mysql`：MySQL 8.4，`utf8mb4`，数据保存在命名卷 `mysql_data`，不向主机或公网发布 3306 端口。
-- `api`：由 `backend/Dockerfile` 构建，仅发布到主机回环 `127.0.0.1:8000`，由 Nginx 对外提供 80 端口。
+- `api`：由 `backend/Dockerfile` 构建（CD 使用 GHCR 镜像），仅发布到主机回环 `127.0.0.1:8000`，由 Nginx 对外提供 80 端口。
+- 前端静态站点：`frontend/dist` 构建后发布到 `/var/www/fastapi-admin`，Nginx 提供 `index.html` history 回退并将 `/api/` 反代到 api 容器。
 - `rabbitmq`：Celery 消息队列（内部网络，不发布端口），任务状态记录在 MySQL `sys_task`。
 - `worker`：Celery worker（与 `api` 共用镜像）。
 - `redis`：缓存与分布式支撑（AOF 持久化，密码来自 `REDIS_PASSWORD`，内部网络不发布端口）；Redis 不可用时应用会降级回退 MySQL/无缓存。
@@ -57,6 +60,29 @@ openssl rand -hex 16   # 生成 SEED_ADMIN_PASSWORD
 - `REDIS_PASSWORD` 同时用于 Redis 容器启动参数与 `REDIS_URL`（`redis://:<密码>@redis:6379/0`）；`CONFIG_CACHE_TTL_SECONDS`/`DICT_CACHE_TTL_SECONDS` 控制配置与字典缓存时间。
 - 所有 API/worker 容器共用同一份 `x-backend-env`（含 `REDIS_URL`），不要为部分实例单独关闭或改写 Redis 配置；`CACHE_DOUBLE_DELETE_DELAY_SECONDS=0.5`、`AUTH_BLACKLIST_NEGATIVE_CACHE_SECONDS=5` 控制缓存失效与黑名单负缓存窗口。
 
+#### 邮件发送（SMTP）配置
+
+默认 `EMAIL_BACKEND=console`：站内通知勾选「同时通过邮件发送」或「发送邮件」仍会生成 `email.send` 异步任务并由 worker 执行，但只在 API/worker 日志记录收件人与主题，不会真实投递。需要真实发信时在服务器 `.env.production` 中配置：
+
+```dotenv
+EMAIL_BACKEND=smtp
+SMTP_HOST=smtp.example.com          # 邮件服务器地址
+SMTP_PORT=587                       # 587=STARTTLS，465=隐式 TLS
+SMTP_USERNAME=noreply@example.com   # 按邮件服务商要求填写，无认证可留空
+SMTP_PASSWORD=替换为邮箱授权码或密码
+SMTP_FROM=noreply@example.com       # 发件人地址（必填）
+SMTP_FROM_NAME=FastAPI Admin        # 发件人显示名
+SMTP_USE_TLS=false                  # 465 端口隐式 TLS 时设为 true
+SMTP_START_TLS=true                 # 587 端口 STARTTLS 时设为 true；与 SMTP_USE_TLS 不能同时为 true
+SMTP_TIMEOUT=15
+```
+
+要点：
+- `EMAIL_BACKEND=smtp` 时启动会校验 `SMTP_HOST` 与 `SMTP_FROM` 非空；`SMTP_USE_TLS` 与 `SMTP_START_TLS` 不能同时开启。
+- 修改 `.env.production` 后需要重建容器使环境变量生效：`docker compose --env-file .env.production up -d api worker`。
+- 验证：登录后进入「消息通知」→ 使用「发送邮件」填写收件人/主题/正文，或在「发送通知」勾选同时发邮件；到「任务管理」查看 `email.send` 任务状态与 `result`/`last_error`，并用 `docker compose logs api worker` 辅助排查。SMTP 连接/认证失败时任务会按 `CELERY_TASK_MAX_ATTEMPTS` 重试后标记 `failed`，可在任务管理页重试。
+- 密码等敏感值只放在服务器 `.env.production`（权限 600），不要提交到仓库或输出到日志。
+
 ### 2. 构建并启动数据库
 
 ```bash
@@ -94,7 +120,7 @@ install -m 644 nginx/fastapi-admin.conf /etc/nginx/conf.d/fastapi-admin.conf
 nginx -t && systemctl reload nginx
 ```
 
-Nginx 将 80 端口的全部路径代理到 `127.0.0.1:8000`，因此 `/api/v1/*`、`/docs`、`/openapi.json` 均可用。
+Nginx 将静态前端目录 `/var/www/fastapi-admin` 作为站点根目录（history 路由回退到 `index.html`），并将 `/api/*`、`/docs`、`/redoc`、`/openapi.json` 代理到 `127.0.0.1:8000`；同时移除 `/etc/nginx/sites-enabled/default` 以免默认欢迎页占用 80 端口。首次手动部署时需先将 `frontend/dist` 内容放到 `/var/www/fastapi-admin`（CI/CD 部署会自动上传并解压）。
 
 若启用了主机防火墙，只需放行 SSH 与 80；**不要**放行 8000 与 3306。云服务器还需在安全组中放行 TCP 80。
 
@@ -156,11 +182,11 @@ docker compose --env-file .env.production exec -T mysql \
 
 - **CI（所有 push / pull_request）**：
   - 后端：MySQL 8.4 + Redis 7 service 容器，执行 `ruff check`、`ruff format --check`、`alembic upgrade head` + `alembic check`、`pytest`；
-  - 前端：Node 22 + pnpm 10，执行 `pnpm install --frozen-lockfile`、`type-check`、`lint`、`format:check`、`test`、`build`，并上传 `frontend/dist` 为 artifact（保留 7 天，不自动发布静态站）；
+  - 前端：Node 22 + pnpm 10，执行 `pnpm install --frozen-lockfile`、`type-check`、`lint`、`format:check`、`test`、`build`，并上传 `frontend/dist` 为 artifact（保留 7 天）；部署作业会下载该 artifact、打包上传到服务器并在 `deploy_remote.sh` 中发布到 `/var/www/fastapi-admin`；
   - 镜像：构建 `backend/Dockerfile`（PR 与非 main 分支仅构建验证，不推送）。
 - **CD（push 到 `main`，或手动触发 `workflow_dispatch` 并勾选 `deploy`）**：
   - 推送镜像到 GHCR：`ghcr.io/<小写 owner>/fastapi-admin-api:sha-<commit前12位>` 与 `:latest`；
-  - 通过 SSH 登录服务器：备份并上传最新 `deploy/docker-compose.yml` 与 `deploy/deploy_remote.sh`，用 `GITHUB_TOKEN` 登录 GHCR 拉取镜像，执行 `alembic upgrade head`，重启 `api` / `worker`，轮询 `http://127.0.0.1:8000/api/v1/health` 完成健康检查；
+  - 通过 SSH 登录服务器：备份并上传最新 `deploy/docker-compose.yml`、`deploy/deploy_remote.sh`、`deploy/nginx/fastapi-admin.conf` 与前端构建包 `frontend-dist.tar.gz`；`deploy_remote.sh` 解压前端到 `/var/www/fastapi-admin`、同步 Nginx 配置并 `nginx -t && systemctl reload nginx`，再用 `GITHUB_TOKEN` 登录 GHCR 拉取镜像，执行 `alembic upgrade head` 与幂等 `seed.py`，重启 `api` / `worker`，轮询 `http://127.0.0.1:8000/api/v1/health` 完成健康检查；
   - `deploy` 作业使用 `production` Environment 且串行执行（`deploy-production` 并发组，不取消进行中的部署）。
 
 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 配置（建议放在 `production` Environment 下）：
