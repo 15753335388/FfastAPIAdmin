@@ -40,7 +40,7 @@ pnpm format:check
 pnpm build                            # vue-tsc -b && vite build -> dist/
 ```
 
-开发环境后端地址由 `frontend/.env.development` 的 `VITE_API_BASE_URL` 决定，默认指向远程 `http://8.146.236.233/api/v1`；本地联调时通过注释切换为 `http://127.0.0.1:8000/api/v1` 或 `/api/v1`（走 `vite.config.ts` 中的 `/api` 代理）。
+开发环境后端地址由 `frontend/.env.development` 的 `VITE_API_BASE_URL` 决定，默认指向远程 `http://8.146.233.132/api/v1`；本地联调时通过注释切换为 `http://127.0.0.1:8000/api/v1` 或 `/api/v1`（走 `vite.config.ts` 中的 `/api` 代理）。
 
 ## 后端架构要点
 

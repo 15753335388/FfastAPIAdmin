@@ -1,12 +1,12 @@
 # FastAPI Admin 管理后台前端
 
-Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus 实现的管理后台，开发环境默认对接远程后端 `http://8.146.236.233/api/v1`，同时保留本地后端地址的注释配置。
+Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus 实现的管理后台，开发环境默认对接远程后端 `http://8.146.233.132/api/v1`，同时保留本地后端地址的注释配置。
 
 ## 环境与启动
 
 - Node.js 20.19+（当前使用 Node 24）
 - pnpm 10（已提交 `pnpm-lock.yaml`）
-- 远程后端：`http://8.146.236.233/api/v1`（已允许 `http://localhost:5173` 与 `http://127.0.0.1:5173` 跨域）
+- 远程后端：`http://8.146.233.132/api/v1`（已允许 `http://localhost:5173` 与 `http://127.0.0.1:5173` 跨域）
 - 可选本地后端：`http://127.0.0.1:8000/api/v1`
 
 ```bash
@@ -24,7 +24,7 @@ pnpm dev
 
 | 文件                      | `VITE_API_BASE_URL`            | 说明                                                                         |
 | ------------------------- | ------------------------------ | ---------------------------------------------------------------------------- |
-| `.env.development`        | `http://8.146.236.233/api/v1`  | 当前启用：开发环境直连远程后端                                               |
+| `.env.development`        | `http://8.146.233.132/api/v1`  | 当前启用：开发环境直连远程后端                                               |
 | `.env.development` 注释项 | `http://127.0.0.1:8000/api/v1` | 本地后端地址；取消注释并注释远程地址后生效                                   |
 | 本地代理模式              | `/api/v1`                      | 走 Vite 的 `/api` 代理到 `127.0.0.1:8000`，`vite.config.ts` 中保留该代理配置 |
 | 生产同域模式              | `/api/v1`                      | 前端构建产物与后端由同一个 Nginx 提供时使用                                  |

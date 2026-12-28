@@ -100,7 +100,7 @@ Nginx 将 80 端口的全部路径代理到 `127.0.0.1:8000`，因此 `/api/v1/*
 
 ## 当前部署实例
 
-- 服务器：`8.146.236.233`（Ubuntu 24.04，Docker + Compose，主机 Nginx）
+- 服务器：`8.146.233.132`（Ubuntu 24.04，Docker + Compose，主机 Nginx）
 - 部署目录：`/opt/fastapi-admin/`；后端源码 `backend/`，部署文件 `deploy/`
 - 数据库与配置：`deploy/.env.production`（`600`，包含生成的 MySQL、JWT 与初始管理员密码，不在仓库中）
 - Nginx 站点配置：`/etc/nginx/conf.d/fastapi-admin.conf`
@@ -167,7 +167,7 @@ docker compose --env-file .env.production exec -T mysql \
 
 | Secret | 必填 | 说明 |
 | --- | --- | --- |
-| `DEPLOY_HOST` | 是 | 服务器地址（如 `8.146.236.233`） |
+| `DEPLOY_HOST` | 是 | 服务器地址（如 `8.146.233.132`） |
 | `DEPLOY_USER` | 是 | 部署 SSH 用户（需能免密登录并执行 docker compose 与写入 `/opt/fastapi-admin/deploy`） |
 | `DEPLOY_SSH_KEY` | 是 | 部署私钥（对应服务器 `~/.ssh/authorized_keys`） |
 | `DEPLOY_PORT` | 否 | SSH 端口，默认 22 |

@@ -79,7 +79,7 @@ pnpm dev
 ```
 
 - 管理后台：<http://127.0.0.1:5173>
-- 开发环境默认由 `frontend/.env.development` 指定远程后端 `http://8.146.236.233/api/v1`
+- 开发环境默认由 `frontend/.env.development` 指定远程后端 `http://8.146.233.132/api/v1`
 - 需要改为本地后端时，在该文件中注释远程地址并启用 `# VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1`；远程与本地地址均已保留注释
 - 权限与页面说明见 [frontend/README.md](frontend/README.md)
 
