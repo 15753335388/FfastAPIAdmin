@@ -6,14 +6,6 @@ import { ApiError, http } from '@/api/client'
 import { forceLogoutUser } from '@/api/users'
 import { validatePasswordStrength } from '@/utils/password'
 
-const tokenBody = {
-  access_token: 'access',
-  refresh_token: 'refresh',
-  token_type: 'bearer',
-  expires_in: 1800,
-  must_change_password: true,
-}
-
 describe('auth api', () => {
   let httpMock: MockAdapter
 
@@ -38,11 +30,11 @@ describe('auth api', () => {
     expect(data.expires_in).toBe(300)
   })
 
-  it('修改密码并返回带 must_change_password 的新令牌', async () => {
+  it('修改密码后不返回新令牌（需重新登录）', async () => {
     httpMock.onPost('/auth/change-password').reply(200, {
       code: 0,
-      message: '密码已修改',
-      data: { ...tokenBody, must_change_password: false },
+      message: '密码已修改，请重新登录',
+      data: null,
       request_id: null,
     })
 
@@ -50,7 +42,7 @@ describe('auth api', () => {
       old_password: 'Password123!',
       new_password: 'ChangedPass789!',
     })
-    expect(data.must_change_password).toBe(false)
+    expect(data).toBeNull()
     expect(httpMock.history.post[0]?.data).toBe(
       JSON.stringify({ old_password: 'Password123!', new_password: 'ChangedPass789!' }),
     )

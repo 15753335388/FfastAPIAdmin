@@ -70,7 +70,7 @@ async def logout(
 
 @router.post(
     "/change-password",
-    response_model=ApiResponse[TokenResponse],
+    response_model=ApiResponse[None],
     summary="修改当前用户密码",
 )
 async def change_password(
@@ -78,9 +78,9 @@ async def change_password(
     payload: ChangePasswordRequest,
     current_user: CurrentUser,
     service: AuthServiceDep,
-) -> ApiResponse[TokenResponse]:
-    tokens = await service.change_password(current_user, payload)
-    return success(tokens, request, message="密码已修改")
+) -> ApiResponse[None]:
+    await service.change_password(current_user, payload)
+    return success(None, request, message="密码已修改，请重新登录")
 
 
 @router.get("/me", response_model=ApiResponse[UserOut], summary="当前登录用户")

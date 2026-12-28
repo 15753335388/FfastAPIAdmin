@@ -19,8 +19,8 @@ export function getCurrentUser(): Promise<User> {
   return request<User>({ url: '/auth/me', method: 'get' })
 }
 
-export function changePassword(payload: ChangePasswordPayload): Promise<TokenResponse> {
-  return request<TokenResponse>({ url: '/auth/change-password', method: 'post', data: payload })
+export function changePassword(payload: ChangePasswordPayload): Promise<null> {
+  return request<null>({ url: '/auth/change-password', method: 'post', data: payload })
 }
 
 export function logout(refreshToken?: string | null): Promise<null> {

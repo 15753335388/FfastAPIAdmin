@@ -8,7 +8,6 @@ import { changePassword } from '@/api/auth'
 import { getErrorMessage } from '@/api/client'
 import PageHeader from '@/components/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
-import { setTokens } from '@/utils/auth-storage'
 import { safeRedirect } from '@/utils/navigation'
 import { validatePasswordStrength } from '@/utils/password'
 
@@ -66,14 +65,19 @@ async function handleSubmit(): Promise<void> {
 
   saving.value = true
   try {
-    const tokens = await changePassword({
+    await changePassword({
       old_password: form.old_password,
       new_password: form.new_password,
     })
-    setTokens(tokens)
-    await auth.fetchMe()
-    ElMessage.success('密码已修改')
-    await router.replace(safeRedirect(route.query.redirect))
+    // 改密后后端已使全部旧令牌失效，清理本地会话并要求使用新密码重新登录
+    const redirect =
+      typeof route.query.redirect === 'string' ? safeRedirect(route.query.redirect) : undefined
+    auth.clearSession()
+    ElMessage.success('密码已修改，请使用新密码重新登录')
+    await router.replace({
+      name: 'login',
+      query: redirect ? { redirect } : undefined,
+    })
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '修改密码失败'))
   } finally {
@@ -86,7 +90,7 @@ async function handleSubmit(): Promise<void> {
   <div>
     <PageHeader
       title="修改密码"
-      description="更新当前账号的登录密码，修改后其他已登录会话将自动失效。"
+      description="更新当前账号的登录密码，修改后需使用新密码重新登录，其他已登录会话将自动失效。"
     />
 
     <section class="page-card change-password-card">

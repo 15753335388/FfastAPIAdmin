@@ -321,8 +321,8 @@ class AuthService:
         await self.auth.delete_expired_blacklist(now)
         await commit_or_conflict(self.session, "退出登录失败，请稍后重试")
 
-    async def change_password(self, user: User, payload: ChangePasswordRequest) -> TokenResponse:
-        """当前用户修改密码；成功后递增令牌版本并返回新令牌对。"""
+    async def change_password(self, user: User, payload: ChangePasswordRequest) -> None:
+        """当前用户修改密码；成功后递增令牌版本使全部旧令牌失效，需重新登录。"""
         if not verify_password(payload.old_password, user.hashed_password):
             raise AppError(ErrorCode.BAD_REQUEST, "原密码不正确", status_code=400)
         if payload.new_password == payload.old_password:
@@ -335,7 +335,6 @@ class AuthService:
         user.failed_login_attempts = 0
         user.locked_until = None
         await commit_or_conflict(self.session, "密码修改失败，请稍后重试")
-        return self._issue_tokens(user)
 
     async def get_current_user(self, payload: TokenPayload) -> User:
         """按令牌载荷加载用户，并校验启用状态、令牌版本与黑名单。"""

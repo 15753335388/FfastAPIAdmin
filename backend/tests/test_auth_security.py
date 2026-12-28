@@ -146,18 +146,19 @@ async def test_change_password_flow(client):
         json={"old_password": DEFAULT_PASSWORD, "new_password": "ChangedPass789!"},
     )
     assert changed.status_code == 200, changed.text
-    new_tokens = changed.json()["data"]
-    assert new_tokens["must_change_password"] is False
+    assert changed.json()["data"] is None
+    assert "重新登录" in changed.json()["message"]
+    # 改密后旧令牌立即失效，必须用新密码重新登录
     assert (await client.get("/api/v1/auth/me", headers=headers)).status_code == 401
-    new_headers = auth_headers(new_tokens["access_token"])
-    assert (await client.get("/api/v1/auth/me", headers=new_headers)).status_code == 200
-
     old_login = await client.post(
         "/api/v1/auth/login",
         json={"username": "changer", "password": DEFAULT_PASSWORD},
     )
     assert old_login.status_code == 401
-    assert (await login(client, "changer", "ChangedPass789!"))["access_token"]
+    new_tokens = await login(client, "changer", "ChangedPass789!")
+    assert new_tokens["must_change_password"] is False
+    new_headers = auth_headers(new_tokens["access_token"])
+    assert (await client.get("/api/v1/auth/me", headers=new_headers)).status_code == 200
 
 
 async def test_first_login_and_expired_password_must_change(client):
@@ -189,7 +190,12 @@ async def test_first_login_and_expired_password_must_change(client):
         json={"old_password": "Password123!", "new_password": "FirstLogin456!"},
     )
     assert changed.status_code == 200
-    after_headers = auth_headers(changed.json()["data"]["access_token"])
+    assert changed.json()["data"] is None
+    # 改密后旧令牌失效，需用新密码重新登录才能继续访问
+    assert (await client.get("/api/v1/auth/me", headers=new_headers)).status_code == 401
+    after_tokens = await login(client, "new_user", "FirstLogin456!")
+    assert after_tokens["must_change_password"] is False
+    after_headers = auth_headers(after_tokens["access_token"])
     me = await client.get("/api/v1/auth/me", headers=after_headers)
     assert me.json()["data"]["must_change_password"] is False
 

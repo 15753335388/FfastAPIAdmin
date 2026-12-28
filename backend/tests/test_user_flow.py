@@ -48,7 +48,7 @@ async def test_user_role_and_permission_management_flow(client):
     alice_tokens = await login(client, "alice")
     assert alice_tokens["must_change_password"] is True
     alice_headers = auth_headers(alice_tokens["access_token"])
-    # 首次登录必须先修改初始密码，改密后返回新令牌
+    # 首次登录必须先修改初始密码，改密后需用新密码重新登录
     blocked = await client.get("/api/v1/users", headers=alice_headers)
     assert blocked.status_code == 403
     assert blocked.json()["code"] == 40302
@@ -58,7 +58,10 @@ async def test_user_role_and_permission_management_flow(client):
         json={"old_password": "Password123!", "new_password": "AlicePass456!"},
     )
     assert changed.status_code == 200, changed.text
-    alice_headers = auth_headers(changed.json()["data"]["access_token"])
+    assert changed.json()["data"] is None
+    assert (await client.get("/api/v1/users", headers=alice_headers)).status_code == 401
+    alice_tokens = await login(client, "alice", "AlicePass456!")
+    alice_headers = auth_headers(alice_tokens["access_token"])
     assert (await client.get("/api/v1/users", headers=alice_headers)).status_code == 200
     assert (await client.get("/api/v1/roles", headers=alice_headers)).status_code == 403
 

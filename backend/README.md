@@ -112,7 +112,7 @@ backend/
 | GET | `/auth/captcha` | 获取图形验证码 | 无 |
 | POST | `/auth/refresh` | 刷新令牌（轮换旧 refresh 并检测重放） | 无 |
 | POST | `/auth/logout` | 退出登录，注销当前 access/refresh 令牌 | 登录 |
-| POST | `/auth/change-password` | 修改当前用户密码并返回新令牌 | 登录 |
+| POST | `/auth/change-password` | 修改当前用户密码（旧令牌立即失效，需重新登录） | 登录 |
 | GET | `/auth/me` | 当前用户信息与权限码 | 登录 |
 | GET | `/users` | 用户分页列表，支持 `keyword`、`is_active` | `user:list` |
 | GET | `/users/export` | 按筛选与数据范围导出用户 Excel（`.xlsx`） | `user:export` |
